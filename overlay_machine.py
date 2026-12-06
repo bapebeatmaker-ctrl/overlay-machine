@@ -95,7 +95,8 @@ class OverlayMachineApp:
     def gen_static(self):
         if self.busy: return
         self.playing = False; self.frames = []
-        w, h = self._get_res(); cats = list(self.cat_box.curselection()) or [0]
+        w, h = self._get_res()
+        cats = list(self.cat_box.curselection()) or list(range(1))
         self.seed = random.randint(1, 999999)
         self.img = compose_frame(w, h, cats, self.seed, self.colors, 0.5, False)
         self._show(self.img)
@@ -104,7 +105,9 @@ class OverlayMachineApp:
     def gen_anim(self):
         if self.busy: return
         self.busy = True; self.playing = False
-        w, h = self._get_res(); cats = list(self.cat_box.curselection()) or; dur = int(self.dur_var.get())
+        w, h = self._get_res()
+        cats = list(self.cat_box.curselection()) or list(range(1))
+        dur = int(self.dur_var.get())
         self.status.configure(text=f"Лёгкий рендер ({dur} сек)...")
         threading.Thread(target=self._anim_w, args=(w, h, cats, dur), daemon=True).start()
 
