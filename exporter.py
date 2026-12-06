@@ -1,7 +1,18 @@
 import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 import imageio_ffmpeg
+from generator import compose_frame
 
+def render_animation_frames(w, h, cats, seed, colors_rgb, dur):
+    total_frames = dur * 24
+    key_count = 16
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        key_frames = list(pool.map(
+            lambda k: compose_frame(w, h, cats, seed, colors_rgb, k / key_count, True),
+            range(key_count)
+        ))
+    return [key_frames[int((i / max(1, total_frames - 1)) * (key_count - 1))] for i in range(total_frames)]
 
 def export_animation(frames, path):
     w, h = frames[0].size
