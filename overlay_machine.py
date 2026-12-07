@@ -21,32 +21,23 @@ class OverlayMachineApp:
         self.root.geometry("1040x790")
         self.root.configure(bg="#18181b")
         self.colors = [(255, 255, 255), (255, 255, 255), (255, 255, 255)]
-        self.img = None
-        self.frames = []
-        self.playing = False
-        self.f_idx = 0
+        self.img, self.frames, self.playing, self.f_idx, self.busy = None, [], False, 0, False
         self.seed = random.randint(1, 999999)
-        self.busy = False
         self._ui()
 
     def _ui(self):
         ttk.Style().theme_use("clam")
         left = tk.Frame(self.root, bg="#27272a", width=360, padx=15, pady=10)
-        left.pack(side=tk.LEFT, fill=tk.Y)
-        left.pack_propagate(False)
+        left.pack(side=tk.LEFT, fill=tk.Y); left.pack_propagate(False)
         tk.Label(left, text="OVERLAY MACHINE", font=("Arial", 15, "bold"), bg="#27272a", fg="#f43f5e").pack(anchor="w", pady=(0, 6))
-        tk.Label(left, text="1. Категории (можно выбрать несколько):", bg="#27272a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w")
-        self.cat_box = tk.Listbox(left, selectmode=tk.MULTIPLE, height=9, bg="#18181b", fg="white", selectbackground="#3b82f6", borderwidth=1, highlightthickness=0, exportselection=False)
-        for cat in CATEGORIES:
-            self.cat_box.insert(tk.END, cat)
-        self.cat_box.selection_set(0)
-        self.cat_box.pack(fill=tk.X, pady=(2, 6))
+        tk.Label(left, text="1. Категории (Ctrl для нескольких):", bg="#27272a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w")
+        self.cat_box = tk.Listbox(left, selectmode=tk.EXTENDED, height=9, bg="#18181b", fg="white", selectbackground="#3b82f6", borderwidth=1, highlightthickness=0, exportselection=False)
+        for cat in CATEGORIES: self.cat_box.insert(tk.END, cat)
+        self.cat_box.selection_set(0); self.cat_box.pack(fill=tk.X, pady=(2, 6))
         tk.Label(left, text="2. Цвета элементов:", bg="#27272a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w")
-        cf = tk.Frame(left, bg="#27272a")
-        cf.pack(fill=tk.X, pady=(2, 6))
+        cf = tk.Frame(left, bg="#27272a"); cf.pack(fill=tk.X, pady=(2, 6))
         self.c_btns = [tk.Button(cf, bg="#ffffff", width=7, command=lambda i=i: self._pick_col(i)) for i in range(3)]
-        for b in self.c_btns:
-            b.pack(side=tk.LEFT, padx=(0, 6))
+        for b in self.c_btns: b.pack(side=tk.LEFT, padx=(0, 6))
         tk.Label(left, text="3. Размер кадра:", bg="#27272a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w")
         self.res_var = tk.StringVar(value=list(RESOLUTIONS.keys())[0])
         rcb = ttk.Combobox(left, textvariable=self.res_var, values=list(RESOLUTIONS.keys()), state="readonly")
@@ -74,9 +65,7 @@ class OverlayMachineApp:
 
     def _pick_col(self, idx):
         c = colorchooser.askcolor(initialcolor="#%02x%02x%02x" % self.colors[idx])[0]
-        if c:
-            self.colors[idx] = (int(c[0]), int(c[1]), int(c[2]))
-            self.c_btns[idx].configure(bg="#%02x%02x%02x" % self.colors[idx])
+        if c: self.colors[idx] = (int(c[0]), int(c[1]), int(c[2])); self.c_btns[idx].configure(bg="#%02x%02x%02x" % self.colors[idx])
 
     def _get_res(self):
         p = RESOLUTIONS[self.res_var.get()]
@@ -89,33 +78,27 @@ class OverlayMachineApp:
     def _show(self, pil_img):
         cw, ch = max(220, self.canvas.winfo_width()), max(220, self.canvas.winfo_height())
         self.tk_img = ImageTk.PhotoImage(make_preview_image(pil_img, cw, ch))
-        self.canvas.delete("all")
-        self.canvas.create_image(cw // 2, ch // 2, image=self.tk_img, anchor="center")
+        self.canvas.delete("all"); self.canvas.create_image(cw // 2, ch // 2, image=self.tk_img, anchor="center")
 
     def gen_static(self):
         if self.busy: return
         self.playing = False; self.frames = []
-        w, h = self._get_res()
-        cats = list(self.cat_box.curselection()) or list(range(1))
+        w, h = self._get_res(); cats = list(self.cat_box.curselection()) or list(range(1))
         self.seed = random.randint(1, 999999)
         self.img = compose_frame(w, h, cats, self.seed, self.colors, 0.5, False)
-        self._show(self.img)
-        self.status.configure(text=f"Кадр {w}x{h} готов.")
+        self._show(self.img); self.status.configure(text=f"Кадр {w}x{h} готов.")
 
     def gen_anim(self):
         if self.busy: return
         self.busy = True; self.playing = False
-        w, h = self._get_res()
-        cats = list(self.cat_box.curselection()) or list(range(1))
-        dur = int(self.dur_var.get())
+        w, h = self._get_res(); cats = list(self.cat_box.curselection()) or list(range(1)); dur = int(self.dur_var.get())
         self.status.configure(text=f"Лёгкий рендер ({dur} сек)...")
         threading.Thread(target=self._anim_w, args=(w, h, cats, dur), daemon=True).start()
 
     def _anim_w(self, w, h, cats, dur):
         self.frames = render_animation_frames(w, h, cats, self.seed, self.colors, dur)
         self.img = self.frames[0]; self.f_idx = 0; self.playing = True; self.busy = False
-        self.root.after(0, self._loop)
-        self.root.after(0, lambda: self.status.configure(text=f"Анимация готова ({dur} сек)."))
+        self.root.after(0, self._loop); self.root.after(0, lambda: self.status.configure(text=f"Анимация готова ({dur} сек)."))
 
     def _loop(self):
         if not self.playing or not self.frames: return
@@ -129,9 +112,7 @@ class OverlayMachineApp:
             if p: self.img.save(p, "PNG"); self.status.configure(text="PNG сохранён!")
             return
         p = filedialog.asksaveasfilename(defaultextension=".mov", filetypes=[("MOV Alpha", "*.mov"), ("WebM Alpha", "*.webm"), ("MP4", "*.mp4"), ("PNG Sequence", "*.png_seq")])
-        if p:
-            self.busy = True; self.status.configure(text="Экспорт видео...")
-            threading.Thread(target=self._save_w, args=(p,), daemon=True).start()
+        if p: self.busy = True; self.status.configure(text="Экспорт видео..."); threading.Thread(target=self._save_w, args=(p,), daemon=True).start()
 
     def _save_w(self, p):
         msg = export_animation(self.frames, p); self.busy = False
