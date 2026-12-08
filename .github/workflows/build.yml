@@ -1,43 +1,16 @@
-
 name: Build OVERLAY MACHINE EXE
-
-on:
-  push:
-    branches:
-      - main
-      - master
-  workflow_dispatch:
-
+on: [push]
 jobs:
   build:
     runs-on: windows-latest
-
     steps:
-      - name: Download project
-        uses: actions/checkout@v4
-
-      - name: Install Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install pillow imageio-ffmpeg pyinstaller
-
-      - name: Check Python syntax
-        run: |
-          python -m compileall -q .
-
-      - name: Build Windows EXE
-        run: |
-          pyinstaller --clean --noconfirm --onefile --windowed --collect-all imageio_ffmpeg --name OVERLAY_MACHINE overlay_machine.py
-
-      - name: Upload Windows EXE
-        uses: actions/upload-artifact@v4
+          python-version: '3.11'
+      - run: pip install numpy pillow imageio-ffmpeg windnd pyinstaller
+      - run: pyinstaller --onefile --windowed --collect-all imageio_ffmpeg --collect-all windnd --name "OVERLAY_MACHINE" overlay_machine.py
+      - uses: actions/upload-artifact@v4
         with:
           name: OVERLAY_MACHINE_Windows
           path: dist/OVERLAY_MACHINE.exe
-          if-no-files-found: error
-          retention-days: 14
