@@ -6,6 +6,7 @@ from abc_fx import draw_abc_overlay
 from antika_fx import draw_antika_overlay
 from cassette_fx import draw_cassettes_overlay
 from glitch_fx import draw_glitch_overlay
+from wood_fx import draw_wood_overlay
 from img_overlay import render_image_overlay
 
 CATEGORIES = [
@@ -18,8 +19,9 @@ CATEGORIES = [
     "7. АНТИКА",
     "8. VHS",
     "9. Глитч и помехи",
-    "10. Случайный микс",
-    "11. Из моей картинки (Без фона)",
+    "10. КОРА ДЕРЕВА",
+    "11. Случайный микс",
+    "12. Из моей картинки (Без фона)",
 ]
 
 def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
@@ -46,9 +48,11 @@ def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
     elif cat == 8:
         img = draw_glitch_overlay(w, h, rng, colors, progress, is_anim)
     elif cat == 9:
-        for idx, c_i in enumerate(rng.sample([0, 1, 3, 4, 5, 6, 7, 8], rng.randint(3, 4))):
-            img = Image.alpha_composite(img, render_single(w, h, c_i, seed + idx * 137, colors, progress, is_anim))
+        img = draw_wood_overlay(w, h, rng)
     elif cat == 10:
+        for idx, c_i in enumerate(rng.sample([0, 1, 3, 4, 5, 6, 7, 8, 9], rng.randint(3, 4))):
+            img = Image.alpha_composite(img, render_single(w, h, c_i, seed + idx * 137, colors, progress, is_anim))
+    elif cat == 11:
         img = render_image_overlay(w, h, seed, progress)
     return img
 
