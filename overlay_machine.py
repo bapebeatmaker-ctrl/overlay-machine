@@ -91,7 +91,7 @@ class OverlayMachine:
         if not path: path = filedialog.askopenfilename(filetypes=IMG_TYPES)
         if not path: return
         self.user_path = path; img_overlay.KEEP_ORIGINAL_POS = self.keep_var.get(); img_overlay.set_user_image(path)
-        self.cat_list.selection_clear(0, tk.END); self.cat_list.selection_set(8); self.seed = random.randint(1, 999999)
+        self.cat_list.selection_clear(0, tk.END); self.cat_list.selection_set(len(CATEGORIES) - 1); self.seed = random.randint(1, 999999)
         self.status.configure(text=f"Картинка: {os.path.basename(path)} (фон удалён)"); self.gen_static()
 
     def rnd_gen(self):
