@@ -1,28 +1,21 @@
-import math
 import random
-from PIL import Image, ImageDraw, ImageFont
-from textures import fast_erode, draw_corrugated_cardboard, draw_crumpled_paper, draw_film_frames, draw_dust_and_scratches
+from PIL import Image, ImageDraw
+from textures import draw_corrugated_cardboard, draw_crumpled_paper, draw_film_frames, draw_dust_and_scratches
+from paint_fx import draw_paint_and_spray
+from abc_fx import draw_abc_overlay
 from img_overlay import render_image_overlay
 
 CATEGORIES = [
-    "1. Линии и маркеры",
+    "1. АРТ (Маркеры, кисти, валики, аэрозоль)",
     "2. Картон (12 фактур и разные формы)",
     "3. Мятая бумага (Stop-Motion Фон)",
     "4. Плёнка и кадры",
     "5. Пыль и царапины (Киноплёнка)",
-    "6. Краска, пятна и аэрозоль",
-    "7. Буквы и надписи",
-    "8. Глитч и помехи",
-    "9. Случайный микс",
-    "10. Из моей картинки (Без фона)",
+    "6. ABC",
+    "7. Глитч и помехи",
+    "8. Случайный микс",
+    "9. Из моей картинки (Без фона)",
 ]
-WORDS = ["OVERDRIVE", "RAW TAPE", "VOLTAGE", "ARCHIVE", "DISTORT", "ANALOG", "SIGNAL", "ШУМ", "АРХИВ", "РАЗРЫВ", "ХАОС", "СБОЙ"]
-
-def _font(size):
-    for name in ["arialbd.ttf", "impact.ttf", "arial.ttf"]:
-        try: return ImageFont.truetype(name, size=max(10, size))
-        except OSError: pass
-    return ImageFont.load_default()
 
 def _col(rng, colors):
     return rng.choice(colors) + (255,)
@@ -30,17 +23,11 @@ def _col(rng, colors):
 def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
     rng = random.Random(seed)
     colors = list(colors_rgb) or [(255, 255, 255)]
-    phase = (float(progress) % 1.0) * math.tau
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
 
     if cat == 0:
-        for _ in range(rng.randint(5, 12)):
-            c, cx, cy, ang = _col(rng, colors), rng.randint(0, w), rng.randint(0, h), rng.uniform(0, math.tau)
-            ln, wd = rng.randint(max(30, w // 10), max(60, w // 2)), rng.randint(2, max(5, w // 60))
-            pts = [(int(cx + math.cos(ang) * ln * (i / 5) + math.sin(phase + ang) * w * 0.02),
-                    int(cy + math.sin(ang) * ln * (i / 5) + math.sin(i * 1.2 + phase) * ln * 0.08)) for i in range(6)]
-            draw.line(pts, fill=c, width=wd)
+        img = draw_paint_and_spray(w, h, rng, colors, progress, is_anim)
     elif cat == 1:
         img = draw_corrugated_cardboard(w, h, rng, rng.choice(colors))
     elif cat == 2:
@@ -50,28 +37,16 @@ def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
     elif cat == 4:
         img = draw_dust_and_scratches(w, h, rng, rng.choice(colors), progress)
     elif cat == 5:
-        for _ in range(rng.randint(4, 9)):
-            cx, cy, rad, c = rng.randint(0, w), rng.randint(0, h), rng.randint(max(20, w // 25), max(40, w // 7)), _col(rng, colors)
-            pts = [(int(cx + math.cos(math.radians(a)) * rad * rng.uniform(0.65, 1.3)),
-                    int(cy + math.sin(math.radians(a)) * rad * rng.uniform(0.65, 1.3))) for a in range(0, 360, 15)]
-            draw.polygon(pts, fill=c)
-        img = fast_erode(img, 0.18)
+        img = draw_abc_overlay(w, h, rng, colors, progress, is_anim)
     elif cat == 6:
-        for _ in range(rng.randint(3, 7)):
-            sz = rng.randint(max(30, w // 12), max(60, w // 5))
-            blk = Image.new("RGBA", (w, sz * 2), (0, 0, 0, 0))
-            ImageDraw.Draw(blk, "RGBA").text((10, 5), rng.choice(WORDS), fill=_col(rng, colors), font=_font(sz))
-            rot = blk.rotate(rng.choice([-90, -12, 0, 12, 90]), expand=True)
-            img.alpha_composite(rot, (rng.randint(-rot.width // 3, max(0, w - rot.width // 2)), rng.randint(-rot.height // 3, max(0, h - rot.height // 2))))
-    elif cat == 7:
         for _ in range(rng.randint(12, 28)):
             bw, bh = rng.randint(20, w // 4), rng.randint(4, max(8, h // 20))
             x, y = rng.randint(0, max(1, w - bw)), rng.randint(0, max(1, h - bh))
             draw.rectangle([x, y, x + bw, y + bh], fill=_col(rng, colors))
-    elif cat == 8:
-        for idx, c_i in enumerate(rng.sample([0, 1, 3, 4, 5, 6, 7], rng.randint(3, 4))):
+    elif cat == 7:
+        for idx, c_i in enumerate(rng.sample([0, 1, 3, 4, 5, 6], rng.randint(3, 4))):
             img = Image.alpha_composite(img, render_single(w, h, c_i, seed + idx * 137, colors, progress, is_anim))
-    elif cat == 9:
+    elif cat == 8:
         img = render_image_overlay(w, h, seed, progress)
     return img
 
