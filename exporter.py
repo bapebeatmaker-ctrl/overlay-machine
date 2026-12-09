@@ -2,8 +2,6 @@
 import os
 import subprocess
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
-
 from PIL import Image, ImageDraw
 import imageio_ffmpeg
 
@@ -11,6 +9,73 @@ from generator import compose_frame
 
 
 FPS = 24
+
+
+class DiskBackedFrames:
+    """
+    Хранит кадры анимации во временной папке,
+    а не держит все изображения в оперативной памяти.
+    """
+
+    def __init__(self):
+        self.temp = tempfile.TemporaryDirectory(
+            prefix="OVERLAY_MACHINE_"
+        )
+        self.folder = self.temp.name
+        self.count = 0
+
+    def append(self, frame):
+        if not isinstance(frame, Image.Image):
+            raise TypeError("Кадр должен быть изображением PIL.")
+
+        filename = os.path.join(
+            self.folder,
+            f"frame_{self.count:06d}.png"
+        )
+
+        frame.save(
+            filename,
+            format="PNG",
+            compress_level=1
+        )
+
+        self.count += 1
+
+    def __len__(self):
+        return self.count
+
+    def __bool__(self):
+        return self.count > 0
+
+    def __getitem__(self, index):
+        if index < 0:
+            index += self.count
+
+        if index < 0 or index >= self.count:
+            raise IndexError("Индекс кадра вне диапазона.")
+
+        filename = os.path.join(
+            self.folder,
+            f"frame_{index:06d}.png"
+        )
+
+        with Image.open(filename) as image:
+            return image.convert("RGBA")
+
+    def __iter__(self):
+        for index in range(self.count):
+            yield self[index]
+
+    def close(self):
+        if self.temp is not None:
+            self.temp.cleanup()
+            self.temp = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
 
 def make_preview_image(pil_img, cw, ch):
@@ -46,29 +111,39 @@ def make_preview_image(pil_img, cw, ch):
 def render_animation_frames(w, h, cats, seed, colors_rgb, dur):
     total_frames = max(1, int(dur * FPS))
 
-    def render(index):
-        progress = index / total_frames
+    frames = DiskBackedFrames()
 
-        return compose_frame(
-            w, h, cats, seed,
-            colors_rgb,
-            progress,
-            True
-        )
+    try:
+        for index in range(total_frames):
+            progress = index / total_frames
 
-    workers = min(3, total_frames)
+            frame = compose_frame(
+                w,
+                h,
+                cats,
+                seed,
+                colors_rgb,
+                progress,
+                True
+            )
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        frames = list(
-            pool.map(render, range(total_frames))
-        )
+            frames.append(frame)
 
-    return frames
+            del frame
+
+        return frames
+
+    except Exception:
+        frames.close()
+        raise
 
 
 def _run_ffmpeg(cmd, frames, w, h):
+    output_folder = os.path.dirname(
+        os.path.abspath(cmd[-1])
+    )
 
-    if not os.path.isdir(os.path.dirname(os.path.abspath(cmd[-1]))):
+    if not os.path.isdir(output_folder):
         raise ValueError("Папка для сохранения не существует.")
 
     with tempfile.TemporaryFile() as error_log:
@@ -101,6 +176,8 @@ def _run_ffmpeg(cmd, frames, w, h):
                     )
 
                 proc.stdin.write(frame.tobytes())
+
+                del frame
 
             proc.stdin.close()
             return_code = proc.wait()
@@ -138,7 +215,6 @@ def _run_ffmpeg(cmd, frames, w, h):
 
 
 def export_animation(frames, path):
-
     if not frames:
         raise ValueError("Нет кадров для экспорта.")
 
@@ -174,6 +250,8 @@ def export_animation(frames, path):
                 ),
                 "PNG"
             )
+
+            del frame
 
         return f"PNG-кадры сохранены: {folder}"
 
@@ -243,6 +321,7 @@ def export_animation(frames, path):
                 os.remove(path)
             except OSError:
                 pass
+
         raise
 
     return f"Видео успешно экспортировано: {path}"
