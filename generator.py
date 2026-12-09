@@ -8,6 +8,13 @@ from cassette_fx import draw_cassettes_overlay
 from glitch_fx import draw_glitch_overlay
 from wood_fx import draw_wood_overlay
 from grid_fx import draw_grid_overlay
+from matrix_fx import draw_matrix_overlay
+from metal_fx import draw_metal_overlay
+from mosaic_fx import draw_mosaic_overlay
+from rails_fx import draw_rails_overlay
+from timer_fx import draw_timer_overlay
+from tape_fx import draw_tape_overlay
+from cam_fx import draw_cam_screen
 from img_overlay import render_image_overlay
 
 CATEGORIES = [
@@ -22,43 +29,45 @@ CATEGORIES = [
     "9. Глитч и помехи",
     "10. КОРА ДЕРЕВА",
     "11. РЕШЁТКА",
-    "12. Случайный микс",
-    "13. Из моей картинки (Без фона)",
+    "12. МАТРИЦА",
+    "13. МЕТАЛЛ",
+    "14. МОЗАИКА",
+    "15. РЕЛЬСЫ",
+    "16. ТАЙМЕР",
+    "17. СКОТЧ",
+    "18. CAM SCREEN",
+    "19. Случайный микс",
+    "20. Из моей картинки (Без фона)",
 ]
 
 def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
     rng = random.Random(seed)
     colors = list(colors_rgb) or [(255, 255, 255)]
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-
-    if cat == 0:
-        img = draw_paint_and_spray(w, h, rng, colors, progress, is_anim)
-    elif cat == 1:
-        img = draw_corrugated_cardboard(w, h, rng, rng.choice(colors))
-    elif cat == 2:
-        img = draw_crumpled_paper(w, h, rng, rng.choice(colors), progress)
-    elif cat == 3:
-        img = draw_film_frames(w, h, rng, rng.choice(colors), progress)
-    elif cat == 4:
-        img = draw_dust_and_scratches(w, h, rng, rng.choice(colors), progress)
-    elif cat == 5:
-        img = draw_abc_overlay(w, h, rng, colors, progress, is_anim)
-    elif cat == 6:
-        img = draw_antika_overlay(w, h, rng, colors, progress, is_anim)
-    elif cat == 7:
-        img = draw_cassettes_overlay(w, h, rng, colors, progress, is_anim)
-    elif cat == 8:
-        img = draw_glitch_overlay(w, h, rng, colors, progress, is_anim)
-    elif cat == 9:
-        img = draw_wood_overlay(w, h, rng)
-    elif cat == 10:
-        img = draw_grid_overlay(w, h, rng, colors, progress, is_anim)
-    elif cat == 11:
-        for idx, c_i in enumerate(rng.sample([0, 1, 3, 4, 5, 6, 7, 8, 9, 10], rng.randint(3, 4))):
+    if cat == 0: return draw_paint_and_spray(w, h, rng, colors, progress, is_anim)
+    if cat == 1: return draw_corrugated_cardboard(w, h, rng, rng.choice(colors))
+    if cat == 2: return draw_crumpled_paper(w, h, rng, rng.choice(colors), progress)
+    if cat == 3: return draw_film_frames(w, h, rng, rng.choice(colors), progress)
+    if cat == 4: return draw_dust_and_scratches(w, h, rng, rng.choice(colors), progress)
+    if cat == 5: return draw_abc_overlay(w, h, rng, colors, progress, is_anim)
+    if cat == 6: return draw_antika_overlay(w, h, rng, colors, progress, is_anim)
+    if cat == 7: return draw_cassettes_overlay(w, h, rng, colors, progress, is_anim)
+    if cat == 8: return draw_glitch_overlay(w, h, rng, colors, progress, is_anim)
+    if cat == 9: return draw_wood_overlay(w, h, rng)
+    if cat == 10: return draw_grid_overlay(w, h, rng, colors, progress, is_anim)
+    if cat == 11: return draw_matrix_overlay(w, h, rng, colors, progress, is_anim)
+    if cat == 12: return draw_metal_overlay(w, h, rng, colors)
+    if cat == 13: return draw_mosaic_overlay(w, h, rng, colors, progress, is_anim)
+    if cat == 14: return draw_rails_overlay(w, h, rng, colors, progress, is_anim)
+    if cat == 15: return draw_timer_overlay(w, h, rng, colors, progress, is_anim)
+    if cat == 16: return draw_tape_overlay(w, h, rng, colors, progress, is_anim)
+    if cat == 17: return draw_cam_screen(w, h, rng, colors, progress, is_anim)
+    if cat == 18:
+        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        for idx, c_i in enumerate(rng.sample([0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17], rng.randint(3, 4))):
             img = Image.alpha_composite(img, render_single(w, h, c_i, seed + idx * 137, colors, progress, is_anim))
-    elif cat == 12:
-        img = render_image_overlay(w, h, seed, progress)
-    return img
+        return img
+    if cat == 19: return render_image_overlay(w, h, seed, progress)
+    return Image.new("RGBA", (w, h), (0, 0, 0, 0))
 
 def compose_frame(w, h, cat_indices, seed, colors_rgb, progress=0.5, is_anim=False):
     base = Image.new("RGBA", (w, h), (0, 0, 0, 0))
