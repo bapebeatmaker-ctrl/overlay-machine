@@ -101,7 +101,7 @@ class OverlayMachine:
 
     def _get_params(self):
         sel = list(self.cat_list.curselection())
-        return (*self.ratios.get(self.ratio_var.get(), (1080, 1920)), sel if sel else, int(self.dur_var.get()))
+        return (*self.ratios.get(self.ratio_var.get(), (1080, 1920)), sel if sel else list((0,)), int(self.dur_var.get()))
 
     def gen_static(self):
         self.anim_run = False; w, h, cats, _ = self._get_params(); self.frames = []
