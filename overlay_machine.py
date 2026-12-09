@@ -109,4 +109,33 @@ class OverlayMachine:
         elif self.image is not None:
             p = filedialog.asksaveasfilename(defaultextension=".png", filetypes=[("PNG", "*.png")])
 if p: self.image.save(p, "PNG"); self.status.configure(text="PNG saved!")
+OverlayMachine(tk.Tk()).root.mainloop()    def _render_static(self, new_seed=True):
+        if new_seed: self.seed = random.randint(1, 999999)
+        self.anim_run = False; self.mode_var.set("static"); w, h, cats, _ = self._get_params(); self.frames = []; self.image = compose_frame(w, h, cats, self.seed, self.colors, 0.5, False); self._show_img(self.image)
+
+    def gen_anim(self):
+        if self.busy: return
+        self.busy, self.anim_run = True, False; self.mode_var.set("anim"); self.status.configure(text="Быстрое превью анимации..."); w, h, cats, dur = self._get_params()
+        def w_fn():
+            fr = render_animation_frames(w // 2, h // 2, cats, self.seed, self.colors, dur); self.frames, self.image, self.busy, self.anim_idx, self.anim_run = fr, None, False, 0, True
+            self.root.after(0, lambda: self.status.configure(text=f"Анимация готова ({dur} сек).")); self.root.after(0, self._tick)
+        threading.Thread(target=w_fn, daemon=True).start()
+
+    def _tick(self):
+        if not self.anim_run or not self.frames: return
+        self._show_img(self.frames[self.anim_idx]); self.anim_idx = (self.anim_idx + 1) % len(self.frames); self.root.after(42, self._tick)
+
+    def _show_img(self, pil_im):
+        cw, ch = max(240, self.canvas.winfo_width()), max(240, self.canvas.winfo_height()); self.photo = ImageTk.PhotoImage(make_preview_image(pil_im, cw, ch)); self.canvas.delete("all"); self.canvas.create_image(cw // 2, ch // 2, image=self.photo, anchor="center")
+
+    def save_res(self):
+        w, h, cats, dur = self._get_params()
+        if self.mode_var.get() == "anim":
+            p = filedialog.asksaveasfilename(defaultextension=".mov", filetypes=[("MOV", "*.mov"), ("MP4", "*.mp4"), ("PNG", "*.png_seq")])
+            if p: self.status.configure(text="Рендер HD..."); run_export_thread(self, w, h, cats, dur, p)
+        elif self.image is not None:
+            p = filedialog.asksaveasfilename(defaultextension=".png", filetypes=[("PNG", "*.png")])
+            if p: self.image.save(p, "PNG"); self.status.configure(text="PNG saved!")
+
 OverlayMachine(tk.Tk()).root.mainloop()
+
