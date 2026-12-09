@@ -1,73 +1,77 @@
-import math
-import random
+import math, random
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-def fast_erode(img, amount=0.15):
+def fast_erode(img, amount=0.12):
     arr = np.array(img, dtype=np.uint8)
     if arr.shape[2] < 4: return img
     arr[:, :, 3] = np.where(np.random.default_rng(42).random(arr.shape[:2]) < amount, (arr[:, :, 3] * 0.25).astype(np.uint8), arr[:, :, 3])
     return Image.fromarray(arr, "RGBA")
 
 def draw_crumpled_paper(w, h, rng, color_rgb=(242, 242, 240), progress=0.0):
-    step_seed = int(rng.randint(1, 99999) + int(progress * 8.5) * 7919)
+    step_seed = int(rng.randint(1, 99999) + int(progress * 8.0) * 7919)
     r, np_rng = random.Random(step_seed), np.random.default_rng(step_seed)
-    gw, gh = max(48, w // 12), max(48, h // 12)
-    ridge_img = Image.fromarray((np_rng.uniform(0.25, 0.85, (gh, gw)) * 255).astype(np.uint8), "L")
+    # Крупная сетка заломов вместо мелкого пиксельного шума
+    gw, gh = max(14, w // 48), max(14, h // 48)
+    ridge_img = Image.fromarray((np_rng.uniform(0.32, 0.78, (gh, gw)) * 255).astype(np.uint8), "L").resize((w // 2, h // 2), Image.Resampling.BILINEAR)
     rd = ImageDraw.Draw(ridge_img)
-    for _ in range(r.randint(28, 52)):
-        pts = [(r.randint(-10, gw + 10), r.randint(-10, gh + 10)) for _ in range(r.randint(3, 5))]
-        rd.line(pts, fill=r.randint(215, 255), width=1); rd.line([(x + 1, y + 1) for x, y in pts], fill=r.randint(45, 115), width=1)
-    h_arr = np.array(ridge_img.resize((w, h), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(1.4)), dtype=np.float32) / 255.0
+    hw, hh = w // 2, h // 2
+    for _ in range(r.randint(24, 42)):
+        pts = [(r.randint(-40, hw + 40), r.randint(-40, hh + 40)) for _ in range(r.randint(3, 5))]
+        rd.line(pts, fill=r.randint(220, 255), width=r.randint(3, 7))
+        rd.line([(x + 4, y + 4) for x, y in pts], fill=r.randint(35, 105), width=r.randint(3, 7))
+    h_arr = np.array(ridge_img.filter(ImageFilter.GaussianBlur(6.5)).resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
     gy, gx = np.gradient(h_arr)
-    shade = np.clip(0.86 + gx * 4.8 + gy * 3.6 + (h_arr - 0.5) * 0.38 + np_rng.normal(0.0, 0.025, (h, w)), 0.35, 1.18)
+    shade = np.clip(0.88 + gx * 9.5 + gy * 7.5 + (h_arr - 0.5) * 0.42 + np_rng.normal(0.0, 0.015, (h, w)), 0.32, 1.22)
     rgb = np.clip(np.array(color_rgb, dtype=np.float32)[None, None, :] * shade[:, :, None], 0, 255).astype(np.uint8)
     return Image.fromarray(np.concatenate([rgb, np.full((h, w, 1), 255, dtype=np.uint8)], axis=2), "RGBA")
 
-def draw_corrugated_cardboard(w, h, rng, base_rgb):
-    variant, np_rng = rng.randint(0, 11), np.random.default_rng(rng.randint(1, 999999))
+def draw_corrugated_cardboard(w, h, rng, base_rgb, progress=0.5, is_anim=False):
+    step_seed = int(rng.randint(1, 99999) + (int(progress * 8.0) * 5381 if is_anim else 0))
+    r, np_rng = random.Random(step_seed), np.random.default_rng(step_seed)
+    variant = r.randint(0, 11)
     c_main = np.array(base_rgb if sum(base_rgb) < 680 else (182, 138, 92), dtype=np.float32)
     c_dark, c_light = c_main * 0.22, np.clip(c_main * 1.24 + 18, 0, 255)
     sheet = Image.new("RGBA", (w, h), (*c_main.astype(np.uint8), 255))
     draw = ImageDraw.Draw(sheet, "RGBA")
     if variant < 5:
         vert = variant in (1, 3)
-        span, length, step = (w if vert else h), (h if vert else w), rng.randint(16, 38)
-        amp, freq = step * rng.uniform(0.32, 0.44), rng.uniform(0.04, 0.11)
+        span, length, step = (w if vert else h), (h if vert else w), r.randint(18, 40)
+        amp, freq = step * r.uniform(0.32, 0.44), r.uniform(0.04, 0.11)
         for pos in range(0, span, step):
-            pts = [((int(pos + step * 0.5 + math.sin(t * freq + pos * 0.3) * amp), t) if vert else (t, int(pos + step * 0.5 + math.sin(t * freq + pos * 0.3) * amp))) for t in range(0, length + 8, 6)]
+            pts = [((int(pos + step * 0.5 + math.sin(t * freq + pos * 0.3) * amp), t) if vert else (t, int(pos + step * 0.5 + math.sin(t * freq + pos * 0.3) * amp))) for t in range(0, length + 8, 8)]
             draw.rectangle(([pos, 0, pos + step - 2, length] if vert else [0, pos, length, pos + step - 2]), fill=(*c_dark.astype(np.uint8), 255))
             draw.line(pts, fill=(*c_light.astype(np.uint8), 255), width=max(2, step // 6))
     elif variant < 8:
-        vert, rib = (variant == 6), rng.randint(8, 18)
+        vert, rib = (variant == 6), r.randint(10, 20)
         for p in range(0, (w if vert else h), rib):
             draw.rectangle(([p, 0, p + rib // 2, h] if vert else [0, p, w, p + rib // 2]), fill=(*c_light.astype(np.uint8), 255))
             draw.rectangle(([p + rib // 2, 0, p + rib, h] if vert else [0, p + rib // 2, w, p + rib]), fill=(*(c_main * 0.62).astype(np.uint8), 255))
     else:
         for p in range(0, h, 14): draw.line([(0, p), (w, p)], fill=(*(c_main * 0.78).astype(np.uint8), 255), width=3)
-        for _ in range(rng.randint(6, 14)):
-            pts = [(rng.randint(0, w), rng.randint(0, h)) for _ in range(4)]
+        for _ in range(r.randint(6, 14)):
+            pts = [(r.randint(0, w), r.randint(0, h)) for _ in range(4)]
             draw.line(pts, fill=(*(c_main * 0.45).astype(np.uint8), 255), width=4); draw.line([(x + 2, y + 2) for x, y in pts], fill=(*c_light.astype(np.uint8), 255), width=2)
-    arr = np.array(sheet, dtype=np.float32); arr[:, :, :3] = np.clip(arr[:, :, :3] + np_rng.normal(0.0, 14.0, (h, w, 1)), 0, 255)
+    arr = np.array(sheet, dtype=np.float32); arr[:, :, :3] = np.clip(arr[:, :, :3] + np_rng.normal(0.0, 12.0, (h, w, 1)), 0, 255)
     sheet = Image.fromarray(arr.astype(np.uint8), "RGBA")
-    mask, st = Image.new("L", (w, h), 0), rng.randint(0, 4)
+    mask, st = Image.new("L", (w, h), 0), r.randint(0, 4)
     md = ImageDraw.Draw(mask)
     if st == 0:
-        y1, y2, th = rng.randint(int(h * 0.1), int(h * 0.65)), rng.randint(int(h * 0.1), int(h * 0.65)), rng.randint(max(90, h // 7), max(160, h // 4))
+        y1, y2, th = r.randint(int(h * 0.1), int(h * 0.65)), r.randint(int(h * 0.1), int(h * 0.65)), r.randint(max(95, h // 7), max(170, h // 4))
         md.polygon([(-20, y1), (w + 20, y2), (w + 20, y2 + th), (-20, y1 + th)], fill=255)
     elif st == 1:
-        c, cw, ch = rng.randint(0, 3), int(w * 0.65), int(h * 0.42)
+        c, cw, ch = r.randint(0, 3), int(w * 0.66), int(h * 0.44)
         polys = [[(0, 0), (cw, 0), (int(cw * 0.6), int(ch * 0.6)), (0, ch)], [(w, 0), (w - cw, 0), (w - int(cw * 0.6), int(ch * 0.6)), (w, ch)],
                  [(0, h), (cw, h), (int(cw * 0.6), h - int(ch * 0.6)), (0, h - ch)], [(w, h), (w - cw, h), (w - int(cw * 0.6), h - int(ch * 0.6)), (w, h - ch)]]
         md.polygon(polys[c], fill=255)
     elif st == 2:
-        x0, vw = rng.choice([0, w - int(w * 0.32)]), int(w * 0.32)
-        md.polygon([(x0 + rng.randint(-8, 8), y) for y in range(0, h + 20, 24)] + list(reversed([(x0 + vw + rng.randint(-8, 8), y) for y in range(0, h + 20, 24)])), fill=255)
+        x0, vw = r.choice([0, w - int(w * 0.34)]), int(w * 0.34)
+        md.polygon([(x0 + r.randint(-8, 8), y) for y in range(0, h + 20, 24)] + list(reversed([(x0 + vw + r.randint(-8, 8), y) for y in range(0, h + 20, 24)])), fill=255)
     elif st == 3:
         bw, bh = int(w * 0.12), int(h * 0.09); md.rectangle([0, 0, w, h], fill=255); md.rectangle([bw, bh, w - bw, h - bh], fill=0)
     else:
-        y, th = rng.randint(int(h * 0.15), int(h * 0.72)), rng.randint(max(80, h // 8), max(150, h // 4))
-        md.polygon([(x, y + rng.randint(-10, 10)) for x in range(0, w + 20, 20)] + list(reversed([(x, y + th + rng.randint(-10, 10)) for x in range(0, w + 20, 20)])), fill=255)
+        y, th = r.randint(int(h * 0.15), int(h * 0.72)), r.randint(max(85, h // 8), max(160, h // 4))
+        md.polygon([(x, y + r.randint(-10, 10)) for x in range(0, w + 20, 20)] + list(reversed([(x, y + th + r.randint(-10, 10)) for x in range(0, w + 20, 20)])), fill=255)
     sheet.putalpha(mask)
     return fast_erode(sheet, 0.08)
 
@@ -100,30 +104,19 @@ def draw_film_frames(w, h, rng, base_rgb, progress=0.0):
 
 def draw_dust_and_scratches(w, h, rng, base_rgb, progress=0.0):
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0)); draw = ImageDraw.Draw(img, "RGBA")
-    f_rng = random.Random(rng.randint(1, 99999) + int(progress * 18) * 997)
-    # 1. Живые мерцающие пылинки и крапинки эмульсии (Film Dust Flicker)
-    for _ in range(f_rng.randint(90, 220)):
-        px, py = f_rng.randint(0, w), f_rng.randint(0, h)
-        r = f_rng.choice([1, 1, 2, 2, 3, 4])
-        alpha = f_rng.randint(110, 245)
-        draw.ellipse([px - r, py - r, px + r, py + r], fill=(*base_rgb, alpha))
-    # 2. Скрученные волоски и ворсинки (Film Hairs)
-    for _ in range(f_rng.randint(4, 11)):
-        cx, cy = f_rng.randint(0, w), f_rng.randint(0, h)
-        ang = f_rng.uniform(0, math.tau)
+    # Быстрые 24 FPS вспышки царапин, волосков и пятен эмульсии
+    f_rng = random.Random(rng.randint(1, 99999) + int(progress * 72) * 1009)
+    for _ in range(f_rng.randint(140, 320)):
+        px, py, r = f_rng.randint(0, w), f_rng.randint(0, h), f_rng.choice([1, 2, 2, 3, 5])
+        draw.ellipse([px - r, py - r, px + r, py + r], fill=(*base_rgb, f_rng.randint(130, 255)))
+    for _ in range(f_rng.randint(7, 16)):
+        cx, cy, ang = f_rng.randint(0, w), f_rng.randint(0, h), f_rng.uniform(0, math.tau)
         pts = []
-        for _ in range(f_rng.randint(5, 9)):
-            ang += f_rng.uniform(-0.85, 0.85)
-            cx += math.cos(ang) * f_rng.uniform(6, 16)
-            cy += math.sin(ang) * f_rng.uniform(6, 16)
-            pts.append((int(cx), int(cy)))
-        draw.line(pts, fill=(*base_rgb, f_rng.randint(160, 240)), width=f_rng.choice([1, 2]), joint="curve")
-    # 3. Рваные вертикальные и дугообразные царапины плёнки (без ровных сеток)
-    for _ in range(f_rng.randint(6, 16)):
-        sx = f_rng.randint(0, w)
-        y0 = f_rng.randint(0, int(h * 0.75))
-        ln = f_rng.randint(int(h * 0.12), int(h * 0.65))
-        pts = [(sx + f_rng.randint(-3, 3), y) for y in range(y0, min(h, y0 + ln), 18)]
-        if len(pts) > 1:
-            draw.line(pts, fill=(*base_rgb, f_rng.randint(95, 210)), width=f_rng.choice([1, 1, 2]))
-    return img.filter(ImageFilter.GaussianBlur(0.35))
+        for _ in range(f_rng.randint(6, 13)):
+            ang += f_rng.uniform(-0.9, 0.9); cx += math.cos(ang) * f_rng.randint(8, 22); cy += math.sin(ang) * f_rng.randint(8, 22); pts.append((int(cx), int(cy)))
+        draw.line(pts, fill=(*base_rgb, f_rng.randint(160, 255)), width=f_rng.choice([1, 2, 3]))
+    for _ in range(f_rng.randint(4, 11)):
+        x = f_rng.randint(0, w)
+        pts = [(x + f_rng.randint(-5, 5), y) for y in range(0, h + 40, 45)]
+        draw.line(pts, fill=(*base_rgb, f_rng.randint(150, 255)), width=f_rng.choice([1, 2, 3]))
+    return img
