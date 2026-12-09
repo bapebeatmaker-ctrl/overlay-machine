@@ -1,107 +1,65 @@
-import math
-import random
+import math, random
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
-
-RGB_PAL = [(255, 40, 70), (40, 255, 110), (45, 110, 255), (255, 235, 40), (0, 240, 255), (255, 50, 240), (255, 255, 255)]
-
-def _pick_c(r, user_cols, mix_rgb, alpha=235):
-    base = r.choice(RGB_PAL) if mix_rgb else r.choice(user_cols)
-    return (*base, alpha)
+from PIL import Image, ImageDraw
 
 def draw_glitch_overlay(w, h, rng, colors, progress=0.5, is_anim=False):
-    step = int(rng.randint(1, 99999) + (int(progress * 16) * 733 if is_anim else 0))
-    r = random.Random(step)
-    np_rng = np.random.default_rng(step)
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
-
-    # Авто-режим: если выбраны стандартные цвета или нажата анимация — чередуем цвета пользователя и RGB-пересветы
-    mix_rgb = r.random() > 0.35
-    mode = r.randint(0, 7)
-
-    if is_anim and r.random() < 0.08:
-        return img  # Короткая стробоскопическая вспышка/пауза
+    mode = rng.randint(0, 3)
+    p = progress if is_anim else 0.37
+    frame_id = int(p * 72) if is_anim else 11
+    f_rng = random.Random(rng.randint(1, 99999) + frame_id * 1013)
+    c1, c2 = rng.choice(colors), rng.choice(colors)
 
     if mode == 0:
-        # 1. L-образный радужный RGB-столб сбоку + нижняя/верхняя лента трекинга (чистый центр!)
-        bw, bh = max(45, int(w * r.uniform(0.11, 0.22))), max(40, int(h * r.uniform(0.08, 0.16)))
-        sx = (w - bw) if r.random() > 0.5 else 0
-        sy = (h - bh) if r.random() > 0.5 else 0
-        for y in range(0, h, 8):
-            draw.rectangle([sx, y, sx + bw, y + 6], fill=_pick_c(r, colors, mix_rgb, r.randint(140, 245)))
-        for x in range(0, w, 14):
-            draw.rectangle([x, sy, x + 11, sy + bh], fill=_pick_c(r, colors, mix_rgb, r.randint(150, 245)))
-        draw.line([(0, sy), (w, sy)], fill=(255, 255, 255, 230), width=3)
+        # 1. Непрерывная бегущая полоса VHS-трекинга + RGB-разрывы строк на каждом кадре
+        band_y = int(((p * 2.4) % 1.0) * h)
+        bh = max(36, h // 7)
+        for dy in range(-bh, bh, 4):
+            y = (band_y + dy) % h
+            shift = int(math.sin(dy * 0.18 + p * 45.0) * (w * 0.14) + f_rng.randint(-18, 18))
+            alpha = int(235 * (1.0 - abs(dy) / bh))
+            draw.rectangle([max(0, shift), y, min(w, w + shift), y + 2], fill=(255, 45, 75, alpha))
+            draw.rectangle([max(0, -shift), y + 1, min(w, w - shift), y + 3], fill=(45, 235, 255, alpha))
+        for _ in range(f_rng.randint(14, 28)):
+            sy = f_rng.randint(0, h)
+            sh = f_rng.randint(2, max(4, h // 90))
+            sx = f_rng.randint(0, int(w * 0.7))
+            sw = f_rng.randint(int(w * 0.15), int(w * 0.65))
+            draw.rectangle([sx, sy, sx + sw, sy + sh], fill=(*f_rng.choice(colors), f_rng.randint(150, 250)))
     elif mode == 1:
-        # 2. Сбой видеопамяти (VRAM Block & Teeth Glitch) с верхней/нижней гребёнкой зубцов
-        th = max(36, int(h * 0.08))
-        for x in range(0, w, 22):
-            draw.rectangle([x, 0, x + 13, th], fill=_pick_c(r, colors, mix_rgb, 240))
-            draw.rectangle([x + 6, h - th // 2, x + 18, h], fill=_pick_c(r, colors, mix_rgb, 230))
-        for _ in range(r.randint(8, 22)):
-            bw, bh = r.randint(24, w // 3), r.randint(8, h // 9)
-            x, y = r.randint(0, max(1, w - bw)), r.randint(0, max(1, h - bh))
-            draw.rectangle([x, y, x + bw, y + bh], fill=_pick_c(r, colors, mix_rgb, r.randint(130, 235)))
+        # 2. Живой поток битых VRAM-блоков и пиксельной гребёнки (24 FPS без слайд-шоу)
+        cols, rows = max(8, w // 64), max(12, h // 64)
+        cw, ch = w // cols, h // rows
+        for _ in range(f_rng.randint(18, 42)):
+            gx, gy = f_rng.randint(0, cols - 1), f_rng.randint(0, rows - 1)
+            bw = cw * f_rng.randint(1, 3)
+            bh = ch * f_rng.randint(1, 2)
+            x0, y0 = gx * cw, gy * ch
+            col = f_rng.choice(colors)
+            draw.rectangle([x0, y0, x0 + bw, y0 + bh], fill=(*col, f_rng.randint(140, 245)))
+            for sy in range(y0, min(h, y0 + bh), 4):
+                draw.line([(x0, sy), (min(w, x0 + bw), sy)], fill=(255, 255, 255, 190), width=1)
     elif mode == 2:
-        # 3. Ослепительная горизонтальная CRT-вспышка / крестообразный пересвет
-        cy = int(h * r.uniform(0.25, 0.75))
-        glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        gd = ImageDraw.Draw(glow, "RGBA")
-        c_main = _pick_c(r, colors, False, 245)
-        gd.rectangle([0, cy - h // 14, w, cy + h // 14], fill=c_main)
-        if r.random() > 0.45:
-            cx = int(w * r.uniform(0.25, 0.85))
-            gd.rectangle([cx - w // 12, 0, cx + w // 12, h], fill=(255, 255, 255, 230))
-        img = glow.filter(ImageFilter.GaussianBlur(max(12, min(w, h) // 35)))
+        # 3. Высокочастотный ТВ-снег и срыв строчной синхронизации
+        np_rng = np.random.default_rng(rng.randint(1, 99999) + frame_id * 733)
+        arr = np.zeros((h // 2, w // 2, 4), dtype=np.uint8)
+        mask = np_rng.random((h // 2, w // 2)) > 0.72
+        arr[mask, :3] = np.array(c1, dtype=np.uint8)
+        arr[mask, 3] = np_rng.integers(110, 245, size=np.count_nonzero(mask), dtype=np.uint8)
+        img = Image.fromarray(arr, "RGBA").resize((w, h), Image.Resampling.NEAREST)
         draw = ImageDraw.Draw(img, "RGBA")
-        for y in range(cy - h // 12, cy + h // 12, 6):
-            draw.line([(0, y), (w, y)], fill=(255, 255, 255, 245), width=2)
-    elif mode == 3:
-        # 4. Вертикальные RGB-направляющие + волнистый джиттер по левому и правому краю
-        for _ in range(r.randint(4, 9)):
-            lx = r.choice([r.randint(int(w * 0.08), int(w * 0.28)), r.randint(int(w * 0.72), int(w * 0.92))])
-            draw.line([(lx, 0), (lx, h)], fill=_pick_c(r, colors, mix_rgb, 225), width=r.randint(3, 8))
-        for y in range(0, h, 6):
-            jit = int(math.sin(y * 0.08 + progress * 20) * (w * 0.035) + r.randint(-8, 8))
-            draw.line([(0, y), (max(6, int(w * 0.05) + jit), y)], fill=(255, 255, 255, 190), width=2)
-            draw.line([(min(w - 6, int(w * 0.95) + jit), y), (w, y)], fill=(255, 255, 255, 190), width=2)
-    elif mode == 4:
-        # 5. Tartan / Cross-Hatch глитч и неоновые клинья (пересекающиеся полупрозрачные полосы)
-        for _ in range(r.randint(4, 8)):
-            y, bh = r.randint(0, int(h * 0.85)), r.randint(max(18, h // 22), max(50, h // 8))
-            draw.rectangle([0, y, w, y + bh], fill=_pick_c(r, colors, mix_rgb, r.randint(110, 195)))
-        for _ in range(r.randint(3, 6)):
-            x, bw = r.randint(0, int(w * 0.85)), r.randint(max(18, w // 18), max(50, w // 7))
-            draw.rectangle([x, 0, x + bw, h], fill=_pick_c(r, colors, mix_rgb, r.randint(100, 185)))
-    elif mode == 5:
-        # 6. Изогнутая дуга синхронизации (Curved Sync Drift) + неоновые лучи
-        arc_y = int(h * r.uniform(0.2, 0.85))
-        for k in range(r.randint(3, 6)):
-            c = _pick_c(r, colors, mix_rgb, 240)
-            y0 = arc_y + k * 14
-            pts = [(x, int(y0 - math.sin((x / max(1, w)) * math.pi) * (h * 0.05))) for x in range(0, w + 20, 20)]
-            draw.line(pts, fill=c, width=r.randint(3, 7))
-    elif mode == 6:
-        # 7. Белый CRT-снег + хроматические RGB-сдвиги по краям и строки разрыва
-        snow = (np_rng.random((h // 3, w // 3)) > 0.93).astype(np.uint8) * 235
-        s_im = Image.fromarray(snow, "L").resize((w, h), Image.Resampling.NEAREST)
-        col_s = Image.new("RGBA", (w, h), _pick_c(r, colors, False, 255))
-        col_s.putalpha(s_im)
-        img = Image.alpha_composite(img, col_s)
-        draw = ImageDraw.Draw(img, "RGBA")
-        for _ in range(r.randint(6, 14)):
-            ry = r.randint(0, h - 6)
-            draw.line([(0, ry), (w, ry)], fill=(255, 255, 255, 235), width=r.randint(2, 5))
+        for _ in range(f_rng.randint(8, 18)):
+            y = f_rng.randint(0, h)
+            draw.line([(0, y), (w, y)], fill=(*c2, f_rng.randint(160, 255)), width=f_rng.randint(2, 6))
     else:
-        # 8. Рамочный глитч с горизонтальными лучами и пиксельной сеткой в углу
-        for _ in range(r.randint(6, 12)):
-            ly = r.choice([r.randint(10, int(h * 0.22)), r.randint(int(h * 0.78), h - 10)])
-            draw.line([(0, ly), (w, ly)], fill=_pick_c(r, colors, mix_rgb, 235), width=r.randint(2, 6))
-        gx0, gy0 = r.choice([0, w // 2]), r.choice([0, h // 2])
-        for gx in range(gx0, gx0 + w // 2, 10):
-            draw.line([(gx, gy0), (gx, gy0 + h // 2)], fill=_pick_c(r, colors, mix_rgb, 135), width=2)
-        for gy in range(gy0, gy0 + h // 2, 10):
-            draw.line([(gx0, gy), (gx0 + w // 2, gy)], fill=_pick_c(r, colors, mix_rgb, 135), width=2)
-
+        # 4. Цифровые RGB-смещения и горизонтальная нарезка кадра (Slice Glitch)
+        slices = f_rng.randint(16, 32)
+        for _ in range(slices):
+            y = f_rng.randint(0, h)
+            sh = f_rng.randint(4, max(8, h // 32))
+            off = f_rng.randint(-w // 5, w // 5)
+            draw.rectangle([max(0, off), y, min(w, w + off), y + sh], fill=(255, 30, 80, 175))
+            draw.rectangle([max(0, -off), y + 2, min(w, w - off), y + sh + 2], fill=(0, 240, 255, 175))
+            draw.rectangle([max(0, off // 2), y, min(w, w + off // 2), y + sh], fill=(*c1, 210))
     return img
