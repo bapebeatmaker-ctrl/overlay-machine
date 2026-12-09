@@ -4,6 +4,7 @@ from textures import draw_corrugated_cardboard, draw_crumpled_paper, draw_film_f
 from paint_fx import draw_paint_and_spray
 from abc_fx import draw_abc_overlay
 from antika_fx import draw_antika_overlay
+from cassette_fx import draw_cassettes_overlay
 from img_overlay import render_image_overlay
 
 CATEGORIES = [
@@ -14,9 +15,10 @@ CATEGORIES = [
     "5. Пыль и царапины (Киноплёнка)",
     "6. ABC",
     "7. АНТИКА",
-    "8. Глитч и помехи",
-    "9. Случайный микс",
-    "10. Из моей картинки (Без фона)",
+    "8. VHS & КАССЕТЫ",
+    "9. Глитч и помехи",
+    "10. Случайный микс",
+    "11. Из моей картинки (Без фона)",
 ]
 
 def _col(rng, colors):
@@ -43,14 +45,16 @@ def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
     elif cat == 6:
         img = draw_antika_overlay(w, h, rng, colors, progress, is_anim)
     elif cat == 7:
+        img = draw_cassettes_overlay(w, h, rng, colors, progress, is_anim)
+    elif cat == 8:
         for _ in range(rng.randint(12, 28)):
             bw, bh = rng.randint(20, w // 4), rng.randint(4, max(8, h // 20))
             x, y = rng.randint(0, max(1, w - bw)), rng.randint(0, max(1, h - bh))
             draw.rectangle([x, y, x + bw, y + bh], fill=_col(rng, colors))
-    elif cat == 8:
-        for idx, c_i in enumerate(rng.sample([0, 1, 3, 4, 5, 6, 7], rng.randint(3, 4))):
-            img = Image.alpha_composite(img, render_single(w, h, c_i, seed + idx * 137, colors, progress, is_anim))
     elif cat == 9:
+        for idx, c_i in enumerate(rng.sample([0, 1, 3, 4, 5, 6, 7, 8], rng.randint(3, 4))):
+            img = Image.alpha_composite(img, render_single(w, h, c_i, seed + idx * 137, colors, progress, is_anim))
+    elif cat == 10:
         img = render_image_overlay(w, h, seed, progress)
     return img
 
