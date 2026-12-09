@@ -12,7 +12,7 @@ import img_overlay
 try: import windnd
 except Exception: windnd = None
 
-IMG_TYPES = [("Все картинки", "*.jpg *.jpeg *.png *.webp *.gif *.bmp *.tiff *.tif *.tga *.psd *.ico *.avif *.heic *.heif"), ("Все файлы", "*.*")]
+IMG_TYPES = [("Images", "*.jpg *.jpeg *.png *.webp *.gif *.bmp *.tiff *.psd"), ("All", "*.*")]
 def _hex(rgb): return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
 
 class OverlayMachine:
@@ -102,12 +102,12 @@ class OverlayMachine:
         return (*self.ratios.get(self.ratio_var.get(), (1080, 1920)), sel if sel else list((0,)), int(self.dur_var.get()))
 
     def gen_static(self):
-        self.anim_run = False; self.mode_var.set("static"); w, h, cats, _ = self._get_params(); self.frames = []
+        self.seed = random.randint(1, 999999); self.anim_run = False; self.mode_var.set("static"); w, h, cats, _ = self._get_params(); self.frames = []
         self.image = compose_frame(w, h, cats, self.seed, self.colors, 0.5, False); self._show_img(self.image)
 
     def gen_anim(self):
         if self.busy: return
-        self.busy, self.anim_run = True, False; self.mode_var.set("anim"); self.status.configure(text="Быстрое превью анимации...")
+        self.seed = random.randint(1, 999999); self.busy, self.anim_run = True, False; self.mode_var.set("anim"); self.status.configure(text="Быстрое превью анимации...")
         w, h, cats, dur = self._get_params()
         def w_fn():
             fr = render_animation_frames(w // 2, h // 2, cats, self.seed, self.colors, dur)
@@ -126,11 +126,10 @@ class OverlayMachine:
     def save_res(self):
         w, h, cats, dur = self._get_params()
         if self.mode_var.get() == "anim":
-            p = filedialog.asksaveasfilename(defaultextension=".mov", filetypes=[("MOV с прозрачностью", "*.mov"), ("MP4", "*.mp4"), ("PNG sequence", "*.png_seq")])
-            if p: self.status.configure(text="Рендер в полном HD и экспорт..."); run_export_thread(self, w, h, cats, dur, p)
+            p = filedialog.asksaveasfilename(defaultextension=".mov", filetypes=[("MOV", "*.mov"), ("MP4", "*.mp4"), ("PNG", "*.png_seq")])
+            if p: self.status.configure(text="Рендер HD..."); run_export_thread(self, w, h, cats, dur, p)
         elif self.image is not None:
-            p = filedialog.asksaveasfilename(defaultextension=".png", filetypes=[("PNG с прозрачностью", "*.png")])
+            p = filedialog.asksaveasfilename(defaultextension=".png", filetypes=[("PNG", "*.png")])
             if p: self.image.save(p, "PNG"); self.status.configure(text="PNG сохранён!")
 
-if __name__ == "__main__":
-    root = tk.Tk(); OverlayMachine(root); root.mainloop()
+OverlayMachine(tk.Tk()).root.mainloop()
