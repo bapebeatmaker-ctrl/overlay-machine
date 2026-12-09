@@ -1,10 +1,11 @@
 import random
-from PIL import Image, ImageDraw
+from PIL import Image
 from textures import draw_corrugated_cardboard, draw_crumpled_paper, draw_film_frames, draw_dust_and_scratches
 from paint_fx import draw_paint_and_spray
 from abc_fx import draw_abc_overlay
 from antika_fx import draw_antika_overlay
 from cassette_fx import draw_cassettes_overlay
+from glitch_fx import draw_glitch_overlay
 from img_overlay import render_image_overlay
 
 CATEGORIES = [
@@ -21,14 +22,10 @@ CATEGORIES = [
     "11. Из моей картинки (Без фона)",
 ]
 
-def _col(rng, colors):
-    return rng.choice(colors) + (255,)
-
 def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
     rng = random.Random(seed)
     colors = list(colors_rgb) or [(255, 255, 255)]
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img, "RGBA")
 
     if cat == 0:
         img = draw_paint_and_spray(w, h, rng, colors, progress, is_anim)
@@ -47,10 +44,7 @@ def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
     elif cat == 7:
         img = draw_cassettes_overlay(w, h, rng, colors, progress, is_anim)
     elif cat == 8:
-        for _ in range(rng.randint(12, 28)):
-            bw, bh = rng.randint(20, w // 4), rng.randint(4, max(8, h // 20))
-            x, y = rng.randint(0, max(1, w - bw)), rng.randint(0, max(1, h - bh))
-            draw.rectangle([x, y, x + bw, y + bh], fill=_col(rng, colors))
+        img = draw_glitch_overlay(w, h, rng, colors, progress, is_anim)
     elif cat == 9:
         for idx, c_i in enumerate(rng.sample([0, 1, 3, 4, 5, 6, 7, 8], rng.randint(3, 4))):
             img = Image.alpha_composite(img, render_single(w, h, c_i, seed + idx * 137, colors, progress, is_anim))
