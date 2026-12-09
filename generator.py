@@ -1,7 +1,7 @@
 import math
 import random
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
-from textures import fast_erode, draw_corrugated_cardboard, draw_crumpled_paper, draw_film_frames
+from PIL import Image, ImageDraw, ImageFont
+from textures import fast_erode, draw_corrugated_cardboard, draw_crumpled_paper, draw_film_frames, draw_dust_and_scratches
 from img_overlay import render_image_overlay
 
 CATEGORIES = [
@@ -9,7 +9,7 @@ CATEGORIES = [
     "2. Картон (12 фактур и разные формы)",
     "3. Мятая бумага (Stop-Motion Фон)",
     "4. Плёнка и кадры",
-    "5. Пыль и царапины",
+    "5. Пыль и царапины (Киноплёнка)",
     "6. Краска, пятна и аэрозоль",
     "7. Буквы и надписи",
     "8. Глитч и помехи",
@@ -42,21 +42,13 @@ def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
                     int(cy + math.sin(ang) * ln * (i / 5) + math.sin(i * 1.2 + phase) * ln * 0.08)) for i in range(6)]
             draw.line(pts, fill=c, width=wd)
     elif cat == 1:
-        # Прозрачный оверлей картона (12 фактур и разные формы)
         img = draw_corrugated_cardboard(w, h, rng, rng.choice(colors))
     elif cat == 2:
-        # Непрозрачный полноэкранный Stop-Motion фон мятой бумаги
         img = draw_crumpled_paper(w, h, rng, rng.choice(colors), progress)
     elif cat == 3:
         img = draw_film_frames(w, h, rng, rng.choice(colors), progress)
     elif cat == 4:
-        for _ in range(rng.randint(55, 110)):
-            x, y = rng.randint(0, w), rng.randint(0, h)
-            if rng.random() > 0.45:
-                draw.line([(x, y), (x + rng.randint(12, w // 8), y + rng.randint(-15, 15))], fill=_col(rng, colors), width=rng.randint(1, 3))
-            else:
-                r = rng.randint(1, 3)
-                draw.ellipse([x - r, y - r, x + r, y + r], fill=_col(rng, colors))
+        img = draw_dust_and_scratches(w, h, rng, rng.choice(colors), progress)
     elif cat == 5:
         for _ in range(rng.randint(4, 9)):
             cx, cy, rad, c = rng.randint(0, w), rng.randint(0, h), rng.randint(max(20, w // 25), max(40, w // 7)), _col(rng, colors)
