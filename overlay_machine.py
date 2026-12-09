@@ -27,7 +27,7 @@ class OverlayMachine:
     def __init__(self, root):
         self.root = root
         self.root.title("OVERLAY MACHINE")
-        self.root.geometry("1120x820")
+        self.root.geometry("1160x980")
         self.root.configure(bg="#17191e")
         self.seed = random.randint(1, 999999)
         self.image, self.frames, self.photo, self.user_path = None, [], None, None
@@ -39,41 +39,41 @@ class OverlayMachine:
             windnd.hook_dropfiles(self.root, func=lambda f: self._load_user_img(f[0].decode("mbcs", errors="ignore") if isinstance(f[0], bytes) else str(f[0])))
 
     def _build_ui(self):
-        main = tk.Frame(self.root, bg="#17191e"); main.pack(fill="both", expand=True, padx=16, pady=12)
-        left = tk.Frame(main, bg="#20232a", width=350); left.pack(side="left", fill="y", padx=(0, 14)); left.pack_propagate(False)
+        main = tk.Frame(self.root, bg="#17191e"); main.pack(fill="both", expand=True, padx=14, pady=10)
+        left = tk.Frame(main, bg="#20232a", width=360); left.pack(side="left", fill="y", padx=(0, 12)); left.pack_propagate(False)
         right = tk.Frame(main, bg="#20232a"); right.pack(side="right", fill="both", expand=True)
 
-        tk.Label(left, text="1. Категории (Ctrl для нескольких):", bg="#20232a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w", padx=12, pady=(8, 2))
-        self.cat_list = tk.Listbox(left, selectmode=tk.MULTIPLE, height=9, bg="#14161b", fg="#f0f0f0", selectbackground="#3b82f6", relief="flat", font=("Arial", 9), exportselection=False)
+        tk.Label(left, text="1. Категории (Ctrl для нескольких):", bg="#20232a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w", padx=12, pady=(6, 2))
+        self.cat_list = tk.Listbox(left, selectmode=tk.MULTIPLE, height=20, bg="#14161b", fg="#f0f0f0", selectbackground="#3b82f6", relief="flat", font=("Arial", 9), exportselection=False)
         self.cat_list.pack(fill="x", padx=12)
         for c in CATEGORIES: self.cat_list.insert(tk.END, c)
         self.cat_list.selection_set(0)
 
-        tk.Label(left, text="2. Цвета элементов и фон MP4:", bg="#20232a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w", padx=12, pady=(8, 2))
+        tk.Label(left, text="2. Цвета элементов и фон MP4:", bg="#20232a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w", padx=12, pady=(6, 2))
         cf = tk.Frame(left, bg="#20232a"); cf.pack(fill="x", padx=12)
         for i in range(3):
             tk.Button(cf, text=f"Цвет {i+1}", command=lambda idx=i: self._pick_col(idx), bg="#343943", fg="white", relief="flat").pack(side="left", fill="x", expand=True, padx=2)
         tk.Button(cf, text="Фон MP4", command=self._pick_bg, bg="#343943", fg="white", relief="flat").pack(side="left", fill="x", expand=True, padx=2)
 
-        tk.Label(left, text="3. Размер кадра и длительность:", bg="#20232a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w", padx=12, pady=(8, 2))
+        tk.Label(left, text="3. Размер кадра и длительность:", bg="#20232a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w", padx=12, pady=(6, 2))
         self.ratio_var = tk.StringVar(value="9:16 — Вертикальный (1080x1920 Shorts)")
         ttk.Combobox(left, textvariable=self.ratio_var, values=list(self.ratios.keys()), state="readonly").pack(fill="x", padx=12)
         self.dur_var = tk.StringVar(value="3")
         ttk.Combobox(left, textvariable=self.dur_var, values=["3", "5", "10", "15"], state="readonly").pack(fill="x", padx=12, pady=(4, 0))
 
-        tk.Button(left, text="6. GENERATE (Создать)", command=self.gen_static, bg="#3b82f6", fg="white", relief="flat", font=("Arial", 9, "bold"), height=2).pack(fill="x", padx=12, pady=(10, 4))
-        tk.Button(left, text="7. ANIMATE (Анимировать)", command=self.gen_anim, bg="#7c3aed", fg="white", relief="flat", font=("Arial", 9, "bold"), height=2).pack(fill="x", padx=12, pady=(0, 4))
-        tk.Button(left, text="8. SAVE (Сохранить)", command=self.save_res, bg="#10b981", fg="white", relief="flat", font=("Arial", 9, "bold"), height=2).pack(fill="x", padx=12, pady=(0, 4))
-        tk.Button(left, text="⚡ RANDOM (Случайный вариант)", command=self.rnd_gen, bg="#dc2626", fg="white", relief="flat", font=("Arial", 9, "bold")).pack(fill="x", padx=12, pady=(0, 4))
-        self.status = tk.Label(left, text="Готов к работе.", bg="#20232a", fg="#9ca3af", font=("Arial", 8)); self.status.pack(anchor="w", padx=12, pady=(2, 6))
+        tk.Button(left, text="6. GENERATE (Создать)", command=self.gen_static, bg="#3b82f6", fg="white", relief="flat", font=("Arial", 9, "bold")).pack(fill="x", padx=12, pady=(8, 3), ipady=4)
+        tk.Button(left, text="7. ANIMATE (Анимировать)", command=self.gen_anim, bg="#7c3aed", fg="white", relief="flat", font=("Arial", 9, "bold")).pack(fill="x", padx=12, pady=(0, 3), ipady=4)
+        tk.Button(left, text="8. SAVE (Сохранить)", command=self.save_res, bg="#10b981", fg="white", relief="flat", font=("Arial", 9, "bold")).pack(fill="x", padx=12, pady=(0, 3), ipady=4)
+        tk.Button(left, text="⚡ RANDOM (Случайный вариант)", command=self.rnd_gen, bg="#dc2626", fg="white", relief="flat", font=("Arial", 9, "bold")).pack(fill="x", padx=12, pady=(0, 3), ipady=2)
+        self.status = tk.Label(left, text="Готов к работе.", bg="#20232a", fg="#9ca3af", font=("Arial", 8)); self.status.pack(anchor="w", padx=12, pady=(1, 4))
 
-        drop = tk.Frame(left, bg="#161920", highlightbackground="#334155", highlightthickness=1); drop.pack(fill="both", expand=True, padx=12, pady=(2, 10))
-        tk.Button(drop, text="+ КИНЬ КАРТИНКУ (JPG/PNG/PSD/WEBP...)", command=self._load_user_img, bg="#0f766e", fg="white", relief="flat", font=("Arial", 8, "bold"), height=2).pack(fill="x", padx=8, pady=(8, 4))
+        drop = tk.Frame(left, bg="#161920", highlightbackground="#334155", highlightthickness=1); drop.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+        tk.Button(drop, text="+ КИНЬ КАРТИНКУ (JPG/PNG/PSD/WEBP...)", command=self._load_user_img, bg="#0f766e", fg="white", relief="flat", font=("Arial", 8, "bold")).pack(fill="x", padx=8, pady=(6, 3), ipady=3)
         self.keep_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(drop, text="Исходное положение (иначе — рандомное движение)", variable=self.keep_var, command=self._toggle_keep, bg="#161920", fg="#cbd5e1", selectcolor="#0f172a", activebackground="#161920", font=("Arial", 8)).pack(anchor="w", padx=8)
-        tk.Label(drop, text="Поддержка Drag & Drop любых картинок в окно", bg="#161920", fg="#64748b", font=("Arial", 7)).pack(anchor="w", padx=8, pady=(2, 0))
+        tk.Checkbutton(drop, text="Исходное положение (иначе — рандом)", variable=self.keep_var, command=self._toggle_keep, bg="#161920", fg="#cbd5e1", selectcolor="#0f172a", activebackground="#161920", font=("Arial", 8)).pack(anchor="w", padx=8)
 
         self.canvas = tk.Canvas(right, bg="#111317", highlightthickness=0); self.canvas.pack(fill="both", expand=True, padx=14, pady=14)
+        self.root.after(150, self.gen_static)
 
     def _pick_col(self, i):
         c = colorchooser.askcolor()[0]
@@ -92,7 +92,7 @@ class OverlayMachine:
         if not path: return
         self.user_path = path; img_overlay.KEEP_ORIGINAL_POS = self.keep_var.get(); img_overlay.set_user_image(path)
         self.cat_list.selection_clear(0, tk.END); self.cat_list.selection_set(len(CATEGORIES) - 1); self.seed = random.randint(1, 999999)
-        self.status.configure(text=f"Картинка: {os.path.basename(path)} (фон удалён)"); self.gen_static()
+        self.status.configure(text=f"Картинка: {os.path.basename(path)}"); self.gen_static()
 
     def rnd_gen(self):
         self.seed = random.randint(1, 999999)
@@ -105,24 +105,25 @@ class OverlayMachine:
 
     def gen_static(self):
         self.anim_run = False; w, h, cats, _ = self._get_params(); self.frames = []
-        self.image = compose_frame(w, h, cats, self.seed, self.colors, 0.5, False); self._show_img(make_preview_image(self.image))
+        self.image = compose_frame(w, h, cats, self.seed, self.colors, 0.5, False); self._show_img(self.image)
 
     def gen_anim(self):
         if self.busy: return
         self.busy, self.anim_run = True, False; self.status.configure(text="Рендер анимации..."); w, h, cats, dur = self._get_params()
         def w_fn():
-            fr = render_animation_frames(w, h, cats, self.seed, self.colors, dur, 24)
+            fr = render_animation_frames(w, h, cats, self.seed, self.colors, dur)
             self.frames, self.image, self.busy, self.anim_idx, self.anim_run = fr, None, False, 0, True
             self.root.after(0, lambda: self.status.configure(text="Анимация готова!")); self.root.after(0, self._tick)
         threading.Thread(target=w_fn, daemon=True).start()
 
     def _tick(self):
         if not self.anim_run or not self.frames: return
-        self._show_img(make_preview_image(self.frames[self.anim_idx])); self.anim_idx = (self.anim_idx + 1) % len(self.frames); self.root.after(42, self._tick)
+        self._show_img(self.frames[self.anim_idx]); self.anim_idx = (self.anim_idx + 1) % len(self.frames); self.root.after(42, self._tick)
 
     def _show_img(self, pil_im):
-        cw, ch = max(100, self.canvas.winfo_width()), max(100, self.canvas.winfo_height()); im = pil_im.copy(); im.thumbnail((cw - 20, ch - 20), Image.Resampling.BILINEAR)
-        self.photo = ImageTk.PhotoImage(im); self.canvas.delete("all"); self.canvas.create_image(cw // 2, ch // 2, image=self.photo, anchor="center")
+        cw, ch = max(240, self.canvas.winfo_width()), max(240, self.canvas.winfo_height())
+        self.photo = ImageTk.PhotoImage(make_preview_image(pil_im, cw, ch))
+        self.canvas.delete("all"); self.canvas.create_image(cw // 2, ch // 2, image=self.photo, anchor="center")
 
     def save_res(self):
         if self.frames:
