@@ -6,16 +6,9 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 
-def fast_erode(img, amount=0.12):
-    """Slightly break the alpha edge without damaging RGB."""
-    arr = np.array(img.convert("RGBA"), dtype=np.uint8)
-    rng = np.random.default_rng(42)
-    mask = rng.random(arr.shape[:2]) < amount
-    arr[:, :, 3][mask] = (
-        arr[:, :, 3][mask] * 0.25
-    ).astype(np.uint8)
-    return Image.fromarray(arr, "RGBA")
-
+# =========================================================
+# ОБЩИЕ ИНСТРУМЕНТЫ
+# =========================================================
 
 def _rgb(color):
     return tuple(
@@ -32,27 +25,152 @@ def _shade(color, factor):
 
 
 def _frame_rng(rng, progress, rate=8, salt=7919):
-    seed = rng.randint(1, 999999)
     frame = int(max(0.0, progress) * rate)
+    seed = rng.randint(1, 999999)
     return random.Random(seed + frame * salt)
 
 
-def _paper_grain(w, h, color, rng, strength=5):
-    arr = np.empty((h, w, 4), dtype=np.uint8)
-    noise = np.random.default_rng(rng.randint(1, 999999))
-    grain = noise.normal(0, strength, (h, w, 1))
-    base = np.array(color, dtype=np.float32)
-    arr[:, :, :3] = np.clip(
-        base[None, None, :] + grain,
-        0, 255
-    ).astype(np.uint8)
-    arr[:, :, 3] = 255
-    return Image.fromarray(arr, "RGBA")
+def _noise_array(w, h, rng, strength=5):
+    generator = np.random.default_rng(
+        rng.randint(1, 999999)
+    )
+    return generator.normal(
+        0,
+        strength,
+        (h, w)
+    ).astype(np.float32)
 
 
-# ---------------------------------------------------------
+def _material_surface(w, h, color, rng, strength=7):
+    """Мелкозернистая поверхность материала."""
+
+    base = np.array(
+        _rgb(color),
+        dtype=np.float32
+    )
+
+    noise = _noise_array(
+        w, h, rng, strength
+    )
+
+    # Крупные пятна неоднородности.
+    small_w = max(2, w // 45)
+    small_h = max(2, h // 45)
+
+    coarse = Image.fromarray(
+        np.uint8(
+            np.clip(
+                np.random.default_rng(
+                    rng.randint(1, 999999)
+                ).normal(
+                    128, 24,
+                    (small_h, small_w)
+                ),
+                0, 255
+            )
+        ),
+        "L"
+    ).resize(
+        (w, h),
+        Image.Resampling.BICUBIC
+    )
+
+    coarse_noise = (
+        np.asarray(coarse, dtype=np.float32) - 128
+    ) * 0.16
+
+    values = (
+        base[None, None, :]
+        + noise[:, :, None]
+        + coarse_noise[:, :, None]
+    )
+
+    values = np.clip(values, 0, 255).astype(np.uint8)
+
+    alpha = np.full(
+        (h, w, 1),
+        255,
+        dtype=np.uint8
+    )
+
+    return Image.fromarray(
+        np.concatenate((values, alpha), axis=2),
+        "RGBA"
+    )
+
+
+def _make_irregular_mask(w, h, rng, roughness=0.07):
+    """Неровная рваная форма отдельного куска материала."""
+
+    mask = Image.new("L", (w, h), 0)
+    draw = ImageDraw.Draw(mask)
+
+    points = []
+    steps = 9
+
+    # Верхний край.
+    for i in range(steps + 1):
+        x = int(i * w / steps)
+        y = int(rng.uniform(0, h * roughness))
+        points.append((x, y))
+
+    # Правый край.
+    for i in range(1, steps + 1):
+        y = int(i * h / steps)
+        x = int(w - rng.uniform(0, w * roughness))
+        points.append((x, y))
+
+    # Нижний край.
+    for i in range(1, steps + 1):
+        x = int(w - i * w / steps)
+        y = int(h - rng.uniform(0, h * roughness))
+        points.append((x, y))
+
+    # Левый край.
+    for i in range(1, steps):
+        y = int(h - i * h / steps)
+        x = int(rng.uniform(0, w * roughness))
+        points.append((x, y))
+
+    draw.polygon(points, fill=255)
+
+    return mask
+
+
+def _paste_shadow(canvas, mask, x, y, blur=8, opacity=115):
+    shadow = Image.new(
+        "RGBA",
+        canvas.size,
+        (0, 0, 0, 0)
+    )
+
+    blurred = mask.filter(
+        ImageFilter.GaussianBlur(max(1, blur))
+    )
+
+    blurred = blurred.point(
+        lambda p: int(p * opacity / 255)
+    )
+
+    shadow.putalpha(blurred)
+
+    shifted = Image.new(
+        "RGBA",
+        canvas.size,
+        (0, 0, 0, 0)
+    )
+
+    shifted.alpha_composite(
+        shadow,
+        (x, y)
+    )
+
+    canvas.alpha_composite(shifted)
+
+
+# =========================================================
 # 2. МЯТАЯ БУМАГА
-# ---------------------------------------------------------
+# =========================================================
 
 def draw_crumpled_paper(
     w,
@@ -62,31 +180,51 @@ def draw_crumpled_paper(
     progress=0.0,
 ):
     """
-    Крупные многоугольные складки.
-    Полноразмерная бумажная поверхность для stop-motion.
+    Полноразмерный лист мятой бумаги.
+    Многоугольные складки, светлые грани,
+    глубокие тени и мелкая бумажная фактура.
     """
 
     color = _rgb(color_rgb)
     r = _frame_rng(rng, progress, 8, 7919)
 
-    # Сетка крупных вершин.
-    cols = max(5, min(13, w // 100))
-    rows = max(7, min(19, h // 100))
+    cols = max(6, min(16, w // 85))
+    rows = max(8, min(22, h // 85))
 
     points = []
 
     for y in range(rows + 1):
         row = []
+
         for x in range(cols + 1):
-            px = int(x * w / cols + r.uniform(-w / cols * 0.25, w / cols * 0.25))
-            py = int(y * h / rows + r.uniform(-h / rows * 0.25, h / rows * 0.25))
-            row.append((px, py))
+            px = int(
+                x * w / cols
+                + r.uniform(-w / cols * 0.22, w / cols * 0.22)
+            )
+            py = int(
+                y * h / rows
+                + r.uniform(-h / rows * 0.22, h / rows * 0.22)
+            )
+
+            row.append((
+                max(0, min(w - 1, px)),
+                max(0, min(h - 1, py))
+            ))
+
         points.append(row)
 
-    img = Image.new("RGBA", (w, h), (*color, 255))
-    draw = ImageDraw.Draw(img, "RGBA")
+    img = _material_surface(
+        w, h, color, r, 3.5
+    )
 
-    # Треугольные грани с разным освещением.
+    # Грани складок.
+    faces = Image.new(
+        "RGBA",
+        (w, h),
+        (0, 0, 0, 0)
+    )
+    fd = ImageDraw.Draw(faces, "RGBA")
+
     for y in range(rows):
         for x in range(cols):
             p1 = points[y][x]
@@ -106,250 +244,283 @@ def draw_crumpled_paper(
                 ]
 
             for tri in triangles:
-                shade = r.uniform(0.78, 1.18)
-                face = _shade(color, shade)
-                draw.polygon(
+                shade = r.uniform(0.72, 1.22)
+                face_color = _shade(color, shade)
+
+                fd.polygon(
                     tri,
-                    fill=(*face, 255)
+                    fill=(*face_color, 105)
                 )
 
-                # Тонкая светлая грань.
-                if r.random() < 0.48:
-                    draw.line(
-                        [tri[0], tri[1], tri[2], tri[0]],
-                        fill=(*_shade(color, 1.28), 100),
-                        width=max(1, min(w, h) // 700)
-                    )
+    img.alpha_composite(faces)
 
-    # Складки с объёмной тенью.
-    crease = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    cd = ImageDraw.Draw(crease, "RGBA")
+    # Узкие тени и блики вдоль заломов.
+    folds = Image.new(
+        "RGBA",
+        (w, h),
+        (0, 0, 0, 0)
+    )
+    draw = ImageDraw.Draw(folds, "RGBA")
 
-    for _ in range(r.randint(24, 42)):
+    for _ in range(r.randint(35, 65)):
         x1 = r.randint(-w // 8, w)
         y1 = r.randint(-h // 8, h)
         x2 = x1 + r.randint(-w // 3, w // 3)
         y2 = y1 + r.randint(-h // 4, h // 4)
 
-        bend = r.randint(-35, 35)
+        bend = r.randint(-45, 45)
+
         mid = (
             (x1 + x2) // 2 + bend,
             (y1 + y2) // 2 - bend
         )
 
-        cd.line(
-            [(x1, y1), mid, (x2, y2)],
-            fill=(25, 22, 18, 55),
-            width=max(2, min(w, h) // 260)
-        )
-        cd.line(
-            [
-                (x1 - 2, y1 - 2),
-                (mid[0] - 2, mid[1] - 2),
-                (x2 - 2, y2 - 2)
-            ],
-            fill=(255, 255, 255, 75),
-            width=max(1, min(w, h) // 500)
+        points_line = [
+            (x1, y1),
+            mid,
+            (x2, y2)
+        ]
+
+        draw.line(
+            points_line,
+            fill=(40, 34, 27, 105),
+            width=max(2, min(w, h) // 300)
         )
 
-    crease = crease.filter(
-        ImageFilter.GaussianBlur(max(1, min(w, h) // 900))
+        highlight = [
+            (x1 - 2, y1 - 2),
+            (mid[0] - 2, mid[1] - 2),
+            (x2 - 2, y2 - 2)
+        ]
+
+        draw.line(
+            highlight,
+            fill=(255, 255, 255, 145),
+            width=max(1, min(w, h) // 650)
+        )
+
+    folds = folds.filter(
+        ImageFilter.GaussianBlur(
+            max(1, min(w, h) // 1200)
+        )
     )
-    img.alpha_composite(crease)
 
-    # Едва заметная бумажная фактура.
-    grain = np.array(img, dtype=np.float32)
-    noise = np.random.default_rng(r.randint(1, 999999))
-    grain[:, :, :3] += noise.normal(
-        0, 2.5, (h, w, 1)
+    img.alpha_composite(folds)
+
+    # Тонкие волокна бумаги.
+    fibers = Image.new(
+        "RGBA",
+        (w, h),
+        (0, 0, 0, 0)
     )
-    grain[:, :, :3] = np.clip(
-        grain[:, :, :3], 0, 255
-    )
+    draw = ImageDraw.Draw(fibers, "RGBA")
 
-    return Image.fromarray(grain.astype(np.uint8), "RGBA")
+    for _ in range(max(100, (w * h) // 18000)):
+        x = r.randint(0, w - 1)
+        y = r.randint(0, h - 1)
+        length = r.randint(3, 18)
+
+        draw.line(
+            (x, y, min(w - 1, x + length), y + r.randint(-2, 2)),
+            fill=(80, 72, 62, r.randint(8, 28)),
+            width=1
+        )
+
+    img.alpha_composite(fibers)
+
+    return img
 
 
-# ---------------------------------------------------------
-# 2. КАРТОН — ГОФРА И РВАНЫЕ СЛОИ
-# ---------------------------------------------------------
+# =========================================================
+# 2. КАРТОН — РВАНЫЕ СЛОИ И ГОФРА
+# =========================================================
 
-def _draw_flute(draw, box, color, vertical, rng, scale):
+def _draw_corrugated_edge(draw, box, color, rng, vertical=False):
+    """Видимый срез гофры с тёмными каналами и светлыми дугами."""
+
     x1, y1, x2, y2 = box
-    span = (x2 - x1) if vertical else (y2 - y1)
 
-    step = max(9, int(scale * rng.uniform(18, 34)))
-    amplitude = step * rng.uniform(0.28, 0.43)
-    length = (y2 - y1) if vertical else (x2 - x1)
+    if vertical:
+        length = y2 - y1
+        thickness = x2 - x1
+    else:
+        length = x2 - x1
+        thickness = y2 - y1
 
-    dark = _shade(color, 0.38)
-    light = _shade(color, 1.30)
-    mid = _shade(color, 0.78)
+    step = max(7, int(thickness * 0.34))
+    dark = _shade(color, 0.32)
+    middle = _shade(color, 0.72)
+    light = _shade(color, 1.45)
 
-    # Тёмные каналы гофры.
-    for pos in range(0, span + step, step):
+    for pos in range(0, length + step, step):
         if vertical:
-            x = x1 + pos
-            draw.rectangle(
-                (x, y1, x + step // 2, y2),
-                fill=(*dark, 255)
-            )
-        else:
-            y = y1 + pos
-            draw.rectangle(
-                (x1, y, x2, y + step // 2),
-                fill=(*dark, 255)
+            xx = x1 + int(thickness * 0.5)
+            yy = y1 + pos
+
+            draw.line(
+                (x1, yy, x2, yy),
+                fill=(*dark, 210),
+                width=max(2, step // 3)
             )
 
-    # Объёмные волны с бликом и теневой стороной.
-    for pos in range(0, span + step, step):
-        pts = []
+            draw.arc(
+                (
+                    x1,
+                    yy - step // 2,
+                    x2,
+                    yy + step // 2
+                ),
+                190,
+                350,
+                fill=(*light, 245),
+                width=max(1, step // 7)
+            )
 
-        for t in range(0, length + 9, 8):
-            wave = math.sin(
-                t * 0.018 + pos * 0.12
-            ) * amplitude
-
-            if vertical:
-                pts.append((
-                    int(x1 + pos + step * 0.5 + wave),
-                    y1 + t
-                ))
-            else:
-                pts.append((
-                    x1 + t,
-                    int(y1 + pos + step * 0.5 + wave)
-                ))
-
-        draw.line(
-            pts,
-            fill=(*mid, 255),
-            width=max(2, step // 3)
-        )
-
-        shifted = [
-            (x + max(1, step // 8), y + max(1, step // 8))
-            for x, y in pts
-        ]
-
-        draw.line(
-            shifted,
-            fill=(*light, 230),
-            width=max(1, step // 9)
-        )
-
-
-def _torn_mask(w, h, rng):
-    """Маска отдельного фрагмента картона, не рамка."""
-    mask = Image.new("L", (w, h), 0)
-    draw = ImageDraw.Draw(mask)
-
-    mode = rng.randint(0, 5)
-
-    if mode == 0:
-        y = rng.randint(int(h * 0.12), int(h * 0.75))
-        thickness = rng.randint(
-            max(40, h // 9),
-            max(65, h // 4)
-        )
-
-        top = []
-        bottom = []
-
-        for x in range(-20, w + 30, 18):
-            top.append((x, y + rng.randint(-13, 13)))
-            bottom.append((
-                x,
-                y + thickness + rng.randint(-13, 13)
-            ))
-
-        draw.polygon(top + list(reversed(bottom)), fill=255)
-
-    elif mode == 1:
-        side = rng.choice(["left", "right"])
-        width = int(w * rng.uniform(0.18, 0.38))
-        x = 0 if side == "left" else w - width
-
-        edge = []
-        for y in range(-20, h + 30, 22):
-            edge.append((
-                x + rng.randint(-13, 13),
-                y
-            ))
-
-        if side == "left":
-            polygon = [(0, 0), (width, 0)] + edge + [(0, h)]
         else:
-            polygon = [(w, 0), (w - width, 0)] + edge + [(w, h)]
+            xx = x1 + pos
+            cy = y1 + int(thickness * 0.5)
 
-        draw.polygon(polygon, fill=255)
+            draw.line(
+                (
+                    xx,
+                    y1,
+                    xx,
+                    y2
+                ),
+                fill=(*dark, 220),
+                width=max(2, step // 3)
+            )
 
-    elif mode == 2:
-        x = rng.randint(0, int(w * 0.65))
-        y = rng.randint(0, int(h * 0.65))
-        bw = int(w * rng.uniform(0.2, 0.45))
-        bh = int(h * rng.uniform(0.12, 0.3))
+            draw.arc(
+                (
+                    xx - step // 2,
+                    y1,
+                    xx + step // 2,
+                    y2
+                ),
+                190,
+                350,
+                fill=(*light, 245),
+                width=max(1, step // 7)
+            )
 
-        pts = [
-            (x, y),
-            (x + bw * 0.8, y - 5),
-            (x + bw, y + bh * 0.45),
-            (x + bw * 0.72, y + bh),
-            (x - 5, y + bh * 0.78),
-        ]
-        draw.polygon(pts, fill=255)
 
-    elif mode == 3:
-        # Диагональный рваный отрез.
-        y1 = rng.randint(0, h)
-        y2 = rng.randint(0, h)
-        thickness = rng.randint(max(35, h // 10), max(55, h // 4))
+def _make_cardboard_piece(w, h, color, rng):
+    """Создаёт отдельный объёмный кусок картона."""
 
-        draw.polygon(
-            [
-                (-20, y1),
-                (w + 20, y2),
-                (w + 20, y2 + thickness),
-                (-20, y1 + thickness)
-            ],
-            fill=255
-        )
+    mask = _make_irregular_mask(
+        w, h, rng, roughness=0.055
+    )
 
-    elif mode == 4:
-        x = rng.choice([0, w])
+    surface = _material_surface(
+        w, h, color, rng, 8
+    )
+
+    # Мягкие крупные пятна на бумажном слое.
+    shade_layer = Image.new(
+        "RGBA",
+        (w, h),
+        (0, 0, 0, 0)
+    )
+    sd = ImageDraw.Draw(shade_layer, "RGBA")
+
+    for _ in range(22):
+        x = rng.randint(0, w)
         y = rng.randint(0, h)
         radius = rng.randint(
-            max(35, min(w, h) // 10),
-            max(55, min(w, h) // 4)
+            max(3, min(w, h) // 25),
+            max(5, min(w, h) // 8)
         )
 
-        points = []
-        for i in range(12):
-            angle = math.tau * i / 12
-            rr = radius * rng.uniform(0.7, 1.3)
-            points.append((
-                int(x + math.cos(angle) * rr),
-                int(y + math.sin(angle) * rr)
-            ))
+        shade = rng.choice([
+            (30, 20, 10, 13),
+            (255, 245, 220, 22),
+        ])
 
-        draw.polygon(points, fill=255)
+        sd.ellipse(
+            (
+                x - radius,
+                y - radius,
+                x + radius,
+                y + radius
+            ),
+            fill=shade
+        )
 
-    else:
-        # Небольшой угловой фрагмент.
-        side = rng.choice(["tl", "tr", "bl", "br"])
-        bw = int(w * rng.uniform(0.25, 0.48))
-        bh = int(h * rng.uniform(0.16, 0.32))
+    shade_layer = shade_layer.filter(
+        ImageFilter.GaussianBlur(
+            max(2, min(w, h) // 22)
+        )
+    )
 
-        corners = {
-            "tl": [(0, 0), (bw, 0), (bw * 0.7, bh * 0.7), (0, bh)],
-            "tr": [(w, 0), (w-bw, 0), (w-bw*0.7, bh*0.7), (w, bh)],
-            "bl": [(0, h), (bw, h), (bw*0.7, h-bh*0.7), (0, h-bh)],
-            "br": [(w, h), (w-bw, h), (w-bw*0.7, h-bh*0.7), (w, h-bh)],
-        }
+    surface.alpha_composite(shade_layer)
 
-        draw.polygon(corners[side], fill=255)
+    # Открытый торец с видимой гофрой.
+    edge = Image.new(
+        "RGBA",
+        (w, h),
+        (0, 0, 0, 0)
+    )
+    ed = ImageDraw.Draw(edge, "RGBA")
 
-    return mask
+    edge_height = max(8, int(h * rng.uniform(0.08, 0.17)))
+    edge_y = h - edge_height
+
+    ed.rectangle(
+        (0, edge_y, w, h),
+        fill=(*_shade(color, 0.48), 235)
+    )
+
+    _draw_corrugated_edge(
+        ed,
+        (0, edge_y, w - 1, h - 1),
+        color,
+        rng,
+        vertical=False
+    )
+
+    # Рваные белёсые волокна на верхнем крае торца.
+    for _ in range(max(20, w // 12)):
+        x = rng.randint(0, w - 1)
+        y = edge_y + rng.randint(-3, 4)
+        length = rng.randint(2, 12)
+
+        ed.line(
+            (x, y, min(w - 1, x + length), y - rng.randint(0, 3)),
+            fill=(235, 220, 190, rng.randint(45, 135)),
+            width=1
+        )
+
+    surface.alpha_composite(edge)
+
+    # Тёмные повреждения и вмятины.
+    dents = Image.new(
+        "RGBA",
+        (w, h),
+        (0, 0, 0, 0)
+    )
+    dd = ImageDraw.Draw(dents, "RGBA")
+
+    for _ in range(rng.randint(8, 20)):
+        x = rng.randint(0, w - 1)
+        y = rng.randint(0, max(1, h - edge_height))
+        rx = rng.randint(2, max(3, w // 35))
+        ry = rng.randint(1, max(2, h // 70))
+
+        dd.ellipse(
+            (x - rx, y - ry, x + rx, y + ry),
+            fill=(40, 27, 15, rng.randint(12, 45))
+        )
+
+    dents = dents.filter(
+        ImageFilter.GaussianBlur(1.2)
+    )
+    surface.alpha_composite(dents)
+
+    # Маска ограничивает материал рваными краями.
+    surface.putalpha(mask)
+
+    return surface, mask
 
 
 def draw_corrugated_cardboard(
@@ -361,123 +532,153 @@ def draw_corrugated_cardboard(
     is_anim=False,
 ):
     """
-    12 вариаций картона.
-    Прозрачный фон, отдельные рваные фрагменты,
-    видимая многослойная гофра.
+    Рваные куски настоящего гофрокартона.
+    Видимые слои бумаги, открытая гофра,
+    волокна, тени и фактура.
     """
 
-    r = _frame_rng(rng, progress, 9, 5381) if is_anim else random.Random(rng.randint(1, 999999))
+    if is_anim:
+        r = _frame_rng(rng, progress, 9, 5381)
+    else:
+        r = random.Random(rng.randint(1, 999999))
+
     color = _rgb(base_rgb)
 
-    # Слишком тёмные/светлые цвета сохраняют читаемость рельефа.
     if sum(color) < 100:
-        color = _shade(color, 1.8)
+        color = _shade(color, 1.65)
     elif sum(color) > 690:
-        color = _shade(color, 0.72)
+        color = _shade(color, 0.76)
 
-    scale = max(0.6, min(w, h) / 900)
-    canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    canvas = Image.new(
+        "RGBA",
+        (w, h),
+        (0, 0, 0, 0)
+    )
 
-    # Один основной кусок и один-два вторичных.
     count = r.randint(1, 3)
 
-    for layer_index in range(count):
-        mask = _torn_mask(w, h, r)
-
-        # Форма должна занимать часть кадра, а не превращаться в рамку.
-        if layer_index == 0:
-            piece_color = color
-        else:
-            piece_color = _shade(
-                color,
-                r.uniform(0.68, 1.18)
-            )
-
-        piece = _paper_grain(
-            w, h, piece_color, r, 7
+    for index in range(count):
+        piece_w = int(
+            w * r.uniform(0.24, 0.58)
+        )
+        piece_h = int(
+            h * r.uniform(0.09, 0.23)
         )
 
-        # Подложка и тень от рваного края.
-        shadow_mask = mask.filter(
-            ImageFilter.GaussianBlur(max(2, int(5 * scale)))
-        )
-        shadow = Image.new(
-            "RGBA", (w, h), (0, 0, 0, 0)
-        )
-        shadow.putalpha(
-            shadow_mask.point(lambda p: int(p * 0.42))
-        )
-        shadow = ImageChops_offset(shadow, int(5 * scale), int(7 * scale))
-        canvas.alpha_composite(shadow)
+        if r.random() < 0.35:
+            piece_w = int(w * r.uniform(0.10, 0.23))
+            piece_h = int(h * r.uniform(0.22, 0.48))
 
-        # Рисуем рельеф гофры в отдельном слое.
-        flute = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        fd = ImageDraw.Draw(flute, "RGBA")
+        piece_w = max(80, min(w, piece_w))
+        piece_h = max(55, min(h, piece_h))
 
-        vertical = r.choice([True, False])
-        _draw_flute(
-            fd,
-            (0, 0, w - 1, h - 1),
+        x = r.randint(
+            -piece_w // 5,
+            max(-piece_w // 5, w - piece_w // 2)
+        )
+        y = r.randint(
+            -piece_h // 4,
+            max(-piece_h // 4, h - piece_h // 2)
+        )
+
+        piece_color = _shade(
+            color,
+            r.uniform(0.78, 1.22)
+        )
+
+        piece, mask = _make_cardboard_piece(
+            piece_w,
+            piece_h,
             piece_color,
-            vertical,
-            r,
-            scale
+            r
         )
 
-        # Горизонтальная перемычка между рядами гофры.
-        if r.random() < 0.75:
-            y = r.randint(int(h * 0.25), int(h * 0.75))
-            fd.rectangle(
-                (0, y, w, y + max(3, int(5 * scale))),
-                fill=(*_shade(piece_color, 0.58), 220)
+        # Отдельная глубокая тень под картоном.
+        shadow_canvas = Image.new(
+            "RGBA",
+            (w, h),
+            (0, 0, 0, 0)
+        )
+
+        shadow_mask = mask.filter(
+            ImageFilter.GaussianBlur(
+                max(2, min(piece_w, piece_h) // 24)
             )
-
-        flute.putalpha(mask)
-        piece.putalpha(mask)
-
-        canvas.alpha_composite(piece)
-        canvas.alpha_composite(flute)
-
-        # Светлые волокна по рваным кромкам.
-        edge = mask.filter(
-            ImageFilter.FIND_EDGES
         )
-        edge = edge.point(lambda p: 255 if p > 25 else 0)
 
-        fibers = Image.new(
-            "RGBA", (w, h), (*_shade(piece_color, 1.45), 0)
+        shadow_mask = shadow_mask.point(
+            lambda p: int(p * 0.62)
         )
-        fibers.putalpha(
-            edge.point(lambda p: int(p * 0.48))
+
+        shadow = Image.new(
+            "RGBA",
+            (piece_w, piece_h),
+            (12, 9, 6, 0)
         )
-        canvas.alpha_composite(fibers)
+        shadow.putalpha(shadow_mask)
+
+        shadow_canvas.alpha_composite(
+            shadow,
+            (x + max(3, piece_w // 35),
+             y + max(4, piece_h // 16))
+        )
+
+        canvas.alpha_composite(shadow_canvas)
+        canvas.alpha_composite(piece, (x, y))
+
+        # Тонкий свет по верхней рваной кромке.
+        edge = mask.filter(ImageFilter.FIND_EDGES)
+        edge = edge.point(
+            lambda p: 255 if p > 35 else 0
+        )
+
+        highlight = Image.new(
+            "RGBA",
+            (piece_w, piece_h),
+            (*_shade(piece_color, 1.5), 0)
+        )
+
+        highlight.putalpha(
+            edge.point(lambda p: int(p * 0.42))
+        )
+
+        canvas.alpha_composite(
+            highlight,
+            (x, y)
+        )
 
     return canvas
 
 
-def ImageChops_offset(img, dx, dy):
-    """Shift RGBA layer without external dependencies."""
-    out = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    out.alpha_composite(img, (dx, dy))
-    return out
-
-
-# ---------------------------------------------------------
+# =========================================================
 # 4. ПЛЁНКА И КАДРЫ
-# ---------------------------------------------------------
+# =========================================================
 
-def draw_film_frames(w, h, rng, base_rgb, progress=0.0):
+def draw_film_frames(
+    w,
+    h,
+    rng,
+    base_rgb,
+    progress=0.0,
+):
     """
-    Плёночные перфорации и отдельные кинематографические
-    фрагменты. Это один из двух слотов, где допустима рамка.
+    Киноплёнка, перфорация, потёртости,
+    маркировка и отдельные фрагменты плёнки.
     """
 
     r = _frame_rng(rng, progress, 12, 313)
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+
+    img = Image.new(
+        "RGBA",
+        (w, h),
+        (0, 0, 0, 0)
+    )
+
     draw = ImageDraw.Draw(img, "RGBA")
 
-    dark = (12, 13, 16, 238)
-    light = (238, 235, 224, 240)
+    color = _rgb(base_rgb)
+    dark = (12, 13, 16, 245)
+    light = (238, 235, 224, 245)
 
     mode = r.randint(0, 5)
     shift = int(progress * max(w, h) * 1.5)
@@ -487,10 +688,16 @@ def draw_film_frames(w, h, rng, base_rgb, progress=0.0):
         step = max(48, int(h / 14))
         offset = shift % step
 
-        draw.rectangle((0, 0, bw, h), fill=dark)
+        draw.rectangle(
+            (0, 0, bw, h),
+            fill=dark
+        )
 
         if mode != 2:
-            draw.rectangle((w - bw, 0, w, h), fill=dark)
+            draw.rectangle(
+                (w - bw, 0, w, h),
+                fill=dark
+            )
 
         for y in range(-step + offset, h + step, step):
             top = y + int(step * 0.2)
@@ -498,8 +705,10 @@ def draw_film_frames(w, h, rng, base_rgb, progress=0.0):
 
             draw.rounded_rectangle(
                 (
-                    int(bw * 0.28), top,
-                    int(bw * 0.72), bottom
+                    int(bw * 0.28),
+                    top,
+                    int(bw * 0.72),
+                    bottom
                 ),
                 radius=max(3, bw // 12),
                 fill=light
@@ -508,8 +717,10 @@ def draw_film_frames(w, h, rng, base_rgb, progress=0.0):
             if mode != 2:
                 draw.rounded_rectangle(
                     (
-                        w - int(bw * 0.72), top,
-                        w - int(bw * 0.28), bottom
+                        w - int(bw * 0.72),
+                        top,
+                        w - int(bw * 0.28),
+                        bottom
                     ),
                     radius=max(3, bw // 12),
                     fill=light
@@ -520,22 +731,31 @@ def draw_film_frames(w, h, rng, base_rgb, progress=0.0):
         step = max(55, int(w / 10))
         offset = shift % step
 
-        draw.rectangle((0, 0, w, bh), fill=dark)
-        draw.rectangle((0, h - bh, w, h), fill=dark)
+        draw.rectangle(
+            (0, 0, w, bh),
+            fill=dark
+        )
+        draw.rectangle(
+            (0, h - bh, w, h),
+            fill=dark
+        )
 
         for x in range(-step + offset, w + step, step):
             draw.rounded_rectangle(
                 (
-                    x + 5, int(bh * 0.22),
+                    x + 5,
+                    int(bh * 0.22),
                     x + int(step * 0.58),
                     int(bh * 0.75)
                 ),
                 radius=5,
                 fill=light
             )
+
             draw.rounded_rectangle(
                 (
-                    x + 5, h - int(bh * 0.75),
+                    x + 5,
+                    h - int(bh * 0.75),
                     x + int(step * 0.58),
                     h - int(bh * 0.22)
                 ),
@@ -544,38 +764,59 @@ def draw_film_frames(w, h, rng, base_rgb, progress=0.0):
             )
 
     elif mode == 4:
-        # Отдельная рамка старой киноплёнки.
+        # Единственный режим с полноценной рамкой плёнки.
         bw = int(w * 0.075)
         bh = int(h * 0.06)
 
-        draw.rectangle((0, 0, w, h), fill=dark)
+        draw.rectangle(
+            (0, 0, w, h),
+            fill=dark
+        )
+
         draw.rectangle(
             (bw, bh, w - bw, h - bh),
             fill=(0, 0, 0, 0)
         )
 
-        for x in range(bw, w - bw, max(35, w // 15)):
+        for x in range(
+            bw,
+            w - bw,
+            max(35, w // 15)
+        ):
             draw.rounded_rectangle(
-                (x, 5, x + max(12, w // 30), bh - 5),
+                (
+                    x,
+                    5,
+                    x + max(12, w // 30),
+                    bh - 5
+                ),
                 radius=4,
                 fill=light
             )
+
             draw.rounded_rectangle(
                 (
-                    x, h - bh + 5,
-                    x + max(12, w // 30), h - 5
+                    x,
+                    h - bh + 5,
+                    x + max(12, w // 30),
+                    h - 5
                 ),
                 radius=4,
                 fill=light
             )
 
     else:
-        # Узкая вертикальная киноплёнка сбоку.
+        # Вертикальная полоса плёнки.
         bw = int(w * 0.19)
         x0 = r.choice([0, w - bw])
-        draw.rectangle((x0, 0, x0 + bw, h), fill=dark)
+
+        draw.rectangle(
+            (x0, 0, x0 + bw, h),
+            fill=dark
+        )
 
         step = max(65, h // 9)
+
         for y in range(-step + shift % step, h + step, step):
             draw.rounded_rectangle(
                 (
@@ -588,12 +829,49 @@ def draw_film_frames(w, h, rng, base_rgb, progress=0.0):
                 fill=light
             )
 
+    # Цветные маркировочные царапины и следы проявки.
+    for _ in range(r.randint(8, 20)):
+        x = r.randint(0, w - 1)
+        y = r.randint(0, h - 1)
+
+        length = r.randint(
+            max(8, min(w, h) // 80),
+            max(15, min(w, h) // 18)
+        )
+
+        draw.line(
+            (
+                x,
+                y,
+                min(w - 1, x + length),
+                y + r.randint(-3, 3)
+            ),
+            fill=(*color, r.randint(35, 110)),
+            width=1
+        )
+
+    # Мелкая пыль на самой плёнке.
+    for _ in range(r.randint(35, 90)):
+        x = r.randint(0, w - 1)
+        y = r.randint(0, h - 1)
+        radius = r.choice([1, 1, 2, 3])
+
+        draw.ellipse(
+            (
+                x - radius,
+                y - radius,
+                x + radius,
+                y + radius
+            ),
+            fill=(235, 235, 225, r.randint(25, 100))
+        )
+
     return img
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 5. ПЫЛЬ И ЦАРАПИНЫ
-# ---------------------------------------------------------
+# =========================================================
 
 def draw_dust_and_scratches(
     w,
@@ -603,73 +881,112 @@ def draw_dust_and_scratches(
     progress=0.0,
 ):
     """
-    Каждый кадр меняет пыль и царапины.
-    24 шага в секунду, разные направления,
-    длинные вспышки, волоски и дефекты эмульсии.
+    Пыль, волоски, длинные царапины,
+    дефекты эмульсии и вспышки киноплёнки.
     """
 
-    frame_seed = rng.randint(1, 999999) + int(progress * 24) * 1009
+    frame_seed = (
+        rng.randint(1, 999999)
+        + int(progress * 24) * 1009
+    )
+
     r = random.Random(frame_seed)
 
     color = _rgb(base_rgb)
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+
+    img = Image.new(
+        "RGBA",
+        (w, h),
+        (0, 0, 0, 0)
+    )
+
     draw = ImageDraw.Draw(img, "RGBA")
 
-    scale = max(0.55, min(w, h) / 900)
+    scale = max(
+        0.55,
+        min(w, h) / 900
+    )
 
-    # Мелкая пыль и точки эмульсии.
-    for _ in range(r.randint(180, 420)):
+    # Мелкая пыль.
+    for _ in range(r.randint(220, 480)):
         x = r.randint(0, w - 1)
         y = r.randint(0, h - 1)
+
         radius = r.choices(
             [1, 2, 3, 4],
             weights=[48, 30, 16, 6]
         )[0]
 
-        alpha = r.randint(35, 190)
+        alpha = r.randint(25, 175)
 
         draw.ellipse(
             (
-                x - radius, y - radius,
-                x + radius, y + radius
+                x - radius,
+                y - radius,
+                x + radius,
+                y + radius
             ),
             fill=(*color, alpha)
         )
 
-    # Длинные царапины: горизонтальные, вертикальные,
-    # диагональные и случайно изогнутые.
-    directions = [
-        "horizontal",
-        "vertical",
-        "diagonal",
-        "curved",
-    ]
-
-    for _ in range(r.randint(8, 18)):
-        direction = r.choice(directions)
+    # Длинные царапины.
+    for _ in range(r.randint(12, 25)):
+        direction = r.choice([
+            "horizontal",
+            "vertical",
+            "diagonal",
+            "curved",
+        ])
 
         x = r.randint(0, w - 1)
         y = r.randint(0, h - 1)
+
         length = r.randint(
             max(20, int(min(w, h) * 0.05)),
             max(40, int(min(w, h) * 0.48))
         )
 
         if direction == "horizontal":
-            end = (min(w - 1, x + length), y + r.randint(-3, 3))
-            points = [(x, y), end]
+            points = [
+                (x, y),
+                (
+                    min(w - 1, x + length),
+                    max(0, min(h - 1, y + r.randint(-3, 3)))
+                )
+            ]
 
         elif direction == "vertical":
-            end = (x + r.randint(-3, 3), min(h - 1, y + length))
-            points = [(x, y), end]
+            points = [
+                (x, y),
+                (
+                    max(0, min(w - 1, x + r.randint(-3, 3))),
+                    min(h - 1, y + length)
+                )
+            ]
 
         elif direction == "diagonal":
             angle = r.uniform(-math.pi, math.pi)
-            end = (
-                int(x + math.cos(angle) * length),
-                int(y + math.sin(angle) * length)
+
+            end_x = max(
+                0,
+                min(
+                    w - 1,
+                    int(x + math.cos(angle) * length)
+                )
             )
-            points = [(x, y), end]
+
+            end_y = max(
+                0,
+                min(
+                    h - 1,
+                    int(y + math.sin(angle) * length)
+                )
+            )
+
+            points = [
+                (x, y),
+                (end_x, end_y)
+            ]
 
         else:
             points = [(x, y)]
@@ -678,11 +995,16 @@ def draw_dust_and_scratches(
 
             for _ in range(r.randint(5, 12)):
                 angle += r.uniform(-0.45, 0.45)
+
                 px += math.cos(angle) * r.randint(5, 18)
                 py += math.sin(angle) * r.randint(5, 18)
-                points.append((int(px), int(py)))
 
-        alpha = r.randint(90, 235)
+                points.append((
+                    max(0, min(w - 1, int(px))),
+                    max(0, min(h - 1, int(py)))
+                ))
+
+        alpha = r.randint(65, 225)
         width = r.choice([1, 1, 2, 3])
 
         draw.line(
@@ -692,7 +1014,7 @@ def draw_dust_and_scratches(
         )
 
     # Тонкие волоски и волокна.
-    for _ in range(r.randint(12, 28)):
+    for _ in range(r.randint(18, 38)):
         x = r.randint(0, w - 1)
         y = r.randint(0, h - 1)
 
@@ -707,42 +1029,73 @@ def draw_dust_and_scratches(
         for i in range(7):
             t = i / 6
             bend = math.sin(t * math.pi) * r.uniform(-3, 3)
+
             px = x + math.cos(angle) * length * t
             py = y + math.sin(angle) * length * t + bend
-            points.append((int(px), int(py)))
+
+            points.append((
+                max(0, min(w - 1, int(px))),
+                max(0, min(h - 1, int(py)))
+            ))
 
         draw.line(
             points,
-            fill=(*color, r.randint(60, 170)),
+            fill=(*color, r.randint(45, 155)),
             width=1
         )
 
     # Пятна старой эмульсии.
-    for _ in range(r.randint(5, 14)):
+    for _ in range(r.randint(8, 20)):
         x = r.randint(0, w - 1)
         y = r.randint(0, h - 1)
-        rx = r.randint(2, max(3, int(12 * scale)))
-        ry = r.randint(2, max(3, int(18 * scale)))
 
-        draw.ellipse(
-            (x-rx, y-ry, x+rx, y+ry),
-            fill=(*color, r.randint(20, 85))
+        rx = r.randint(
+            2,
+            max(3, int(12 * scale))
         )
 
-    # Редкие длинные вспыхивающие царапины.
+        ry = r.randint(
+            2,
+            max(3, int(18 * scale))
+        )
+
+        draw.ellipse(
+            (
+                x - rx,
+                y - ry,
+                x + rx,
+                y + ry
+            ),
+            fill=(*color, r.randint(15, 75))
+        )
+
+    # Редкие яркие вспыхивающие царапины.
     if r.random() < 0.35:
         for _ in range(r.randint(1, 3)):
             if r.random() < 0.5:
                 x = r.randint(0, w - 1)
+
                 draw.line(
-                    (x, 0, x + r.randint(-5, 5), h),
+                    (
+                        x,
+                        0,
+                        max(0, min(w - 1, x + r.randint(-5, 5))),
+                        h - 1
+                    ),
                     fill=(*color, r.randint(130, 235)),
                     width=r.choice([1, 2])
                 )
+
             else:
                 y = r.randint(0, h - 1)
+
                 draw.line(
-                    (0, y, w, y + r.randint(-4, 4)),
+                    (
+                        0,
+                        y,
+                        w - 1,
+                        max(0, min(h - 1, y + r.randint(-4, 4)))
+                    ),
                     fill=(*color, r.randint(100, 220)),
                     width=1
                 )
