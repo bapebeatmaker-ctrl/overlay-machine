@@ -1,16 +1,16 @@
 
 import math
 import random
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 
 WORDS = [
     "RAW", "CUT", "NOISE", "BEAT", "TAPE",
     "REC", "STOP", "PLAY", "BOOM", "KICK",
-    "BASS", "LOOP", "VIBE", "DROP", "HARD",
-    "DARK", "WAVE", "ZONE", "LIVE", "REAL",
-    "VOID", "ERROR", "STATIC", "SIGNAL",
-    "404", "808", "1999", "2026"
+    "BASS", "LOOP", "DROP", "HARD", "DARK",
+    "WAVE", "ZONE", "LIVE", "REAL", "VOID",
+    "ERROR", "STATIC", "SIGNAL", "404", "808",
+    "OVER", "LOUD", "BREAK", "SYSTEM"
 ]
 
 CHARS = list("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
@@ -32,14 +32,16 @@ def _font(size, rng):
 
     for name in names:
         try:
-            return ImageFont.truetype(name, max(12, int(size)))
+            return ImageFont.truetype(
+                name, max(12, int(size))
+            )
         except Exception:
             pass
 
     return ImageFont.load_default()
 
 
-def _get_color(colors, rng):
+def _color(colors, rng):
     try:
         if colors:
             c = rng.choice(colors)
@@ -59,35 +61,13 @@ def _contrast(color):
     return (245, 245, 240)
 
 
-def _draw_stencil(img, text, color, size, rng, angle):
-    font = _font(size, rng)
-    temp = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
-    measure = ImageDraw.Draw(temp)
+def _measure(text, font):
+    temp = Image.new("RGBA", (8, 8))
+    d = ImageDraw.Draw(temp)
+    return d.textbbox((0, 0), text, font=font)
 
-    bb = measure.textbbox((0, 0), text, font=font)
-    tw = max(24, bb[2] - bb[0] + 34)
-    th = max(24, bb[3] - bb[1] + 30)
 
-    tile = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
-    d = ImageDraw.Draw(tile, "RGBA")
-
-    background = _contrast(color)
-
-    d.rectangle(
-        (2, 2, tw - 3, th - 3),
-        fill=(*background, 238),
-        outline=(*color, 255),
-        width=max(2, size // 45)
-    )
-
-    d.text(
-        (16 - bb[0], 12 - bb[1]),
-        text,
-        font=font,
-        fill=(*color, 255),
-        stroke_width=0
-    )
-
+def _rotate(tile, angle):
     return tile.rotate(
         angle,
         expand=True,
@@ -95,154 +75,294 @@ def _draw_stencil(img, text, color, size, rng, angle):
     )
 
 
-def _draw_cutout(text, color, size, rng, angle):
+def _paste_clipped(canvas, tile, cx, cy):
+    """
+    Безопасное размещение с обрезкой за границами холста.
+    """
+    x = int(cx - tile.width / 2)
+    y = int(cy - tile.height / 2)
+
+    left = max(0, x)
+    top = max(0, y)
+    right = min(canvas.width, x + tile.width)
+    bottom = min(canvas.height, y + tile.height)
+
+    if right <= left or bottom <= top:
+        return
+
+    crop = tile.crop((
+        left - x,
+        top - y,
+        right - x,
+        bottom - y
+    ))
+
+    canvas.alpha_composite(crop, (left, top))
+
+
+def _make_stencil(text, color, size, rng, angle):
     font = _font(size, rng)
+    bb = _measure(text, font)
 
-    temp = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
-    measure = ImageDraw.Draw(temp)
+    tw = max(40, bb[2] - bb[0] + 42)
+    th = max(35, bb[3] - bb[1] + 32)
 
-    bb = measure.textbbox((0, 0), text, font=font)
+    tile = Image.new(
+        "RGBA", (tw, th), (0, 0, 0, 0)
+    )
 
-    tw = max(24, bb[2] - bb[0] + 32)
-    th = max(24, bb[3] - bb[1] + 28)
-
-    tile = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
     d = ImageDraw.Draw(tile, "RGBA")
 
-    # Газетная бумага с небольшим неровным краем.
+    background = _contrast(color)
+
+    # Тёмная основа трафаретной наклейки.
+    d.rectangle(
+        (4, 4, tw - 5, th - 5),
+        fill=(*background, 238),
+        outline=(*color, 255),
+        width=max(2, size // 45)
+    )
+
+    # Небольшие сколы краски по краям.
+    for _ in range(max(4, size // 12)):
+        px = rng.choice([
+            rng.randint(5, tw - 6),
+            rng.choice([5, tw - 6])
+        ])
+        py = rng.choice([
+            rng.randint(5, th - 6),
+            rng.choice([5, th - 6])
+        ])
+
+        d.rectangle(
+            (px, py, px + 1, py + 1),
+            fill=(*color, rng.randint(60, 170))
+        )
+
+    d.text(
+        (21 - bb[0], 15 - bb[1]),
+        text,
+        font=font,
+        fill=(*color, 255)
+    )
+
+    # Потёртая печать.
+    for _ in range(max(3, size // 18)):
+        px = rng.randint(10, tw - 10)
+        py = rng.randint(8, th - 8)
+
+        d.line(
+            (px, py, px + rng.randint(1, 5), py),
+            fill=(*background, 130),
+            width=1
+        )
+
+    return _rotate(tile, angle)
+
+
+def _make_newspaper(text, color, size, rng, angle):
+    font = _font(size, rng)
+    bb = _measure(text, font)
+
+    tw = max(35, bb[2] - bb[0] + 30)
+    th = max(30, bb[3] - bb[1] + 27)
+
+    tile = Image.new(
+        "RGBA", (tw, th), (0, 0, 0, 0)
+    )
+
+    d = ImageDraw.Draw(tile, "RGBA")
+
     paper = rng.choice([
-        (232, 226, 207, 245),
-        (218, 215, 200, 245),
-        (242, 238, 224, 245),
-        (30, 32, 35, 245)
+        (232, 226, 207, 250),
+        (218, 215, 200, 250),
+        (242, 238, 224, 250),
+        (32, 33, 35, 250)
     ])
 
+    # Неровная газетная вырезка.
+    points = [
+        (rng.randint(1, 4), rng.randint(1, 4)),
+        (tw-rng.randint(2, 5), rng.randint(1, 4)),
+        (tw-rng.randint(1, 4), th-rng.randint(2, 5)),
+        (rng.randint(1, 5), th-rng.randint(1, 4))
+    ]
+
     d.polygon(
-        [
-            (3, 3),
-            (tw - 4, 2),
-            (tw - 2, th - 4),
-            (4, th - 2),
-            (2, th // 2)
-        ],
+        points,
         fill=paper
     )
 
     ink = color if sum(paper[:3]) > 380 else (245, 245, 240)
 
     d.text(
-        (16 - bb[0], 10 - bb[1]),
+        (14 - bb[0], 10 - bb[1]),
         text,
         font=font,
         fill=(*ink, 255)
     )
 
-    # Имитация газетной печати.
-    if rng.random() < 0.6:
-        y = th - 7
+    # Полиграфические точки и линии.
+    if rng.random() < 0.75:
+        for _ in range(max(3, tw // 9)):
+            px = rng.randint(4, max(4, tw - 5))
+            py = rng.randint(3, max(3, th - 4))
+
+            d.point(
+                (px, py),
+                fill=(*ink, rng.randint(35, 100))
+            )
+
+    if rng.random() < 0.65:
+        y = th - 5
         d.line(
-            (6, y, tw - 6, y),
-            fill=(*ink, 130),
+            (5, y, tw - 5, y),
+            fill=(*ink, 150),
             width=1
         )
 
-    return tile.rotate(
-        angle,
-        expand=True,
-        resample=Image.Resampling.BICUBIC
+    return _rotate(tile, angle)
+
+
+def _make_letter(text, color, size, rng, angle):
+    font = _font(size, rng)
+    bb = _measure(text, font)
+
+    tw = max(35, bb[2] - bb[0] + 38)
+    th = max(35, bb[3] - bb[1] + 38)
+
+    tile = Image.new(
+        "RGBA", (tw, th), (0, 0, 0, 0)
     )
 
-
-def _draw_bold_letter(text, color, size, rng, angle):
-    font = _font(size, rng)
-
-    temp = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
-    measure = ImageDraw.Draw(temp)
-
-    bb = measure.textbbox((0, 0), text, font=font)
-
-    tw = max(24, bb[2] - bb[0] + 30)
-    th = max(24, bb[3] - bb[1] + 28)
-
-    tile = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
     d = ImageDraw.Draw(tile, "RGBA")
 
-    # Тёмная объёмная тень.
+    x = 16 - bb[0]
+    y = 12 - bb[1]
+
+    # Объёмная тень.
     d.text(
-        (17 - bb[0], 14 - bb[1]),
+        (x + 7, y + 8),
         text,
         font=font,
-        fill=(0, 0, 0, 180),
-        stroke_width=max(1, size // 35),
-        stroke_fill=(0, 0, 0, 180)
+        fill=(0, 0, 0, 185),
+        stroke_width=max(2, size // 24),
+        stroke_fill=(0, 0, 0, 200)
     )
 
     # Контрастный контур.
     d.text(
-        (12 - bb[0], 9 - bb[1]),
+        (x, y),
         text,
         font=font,
         fill=(*color, 255),
-        stroke_width=max(1, size // 45),
+        stroke_width=max(2, size // 30),
         stroke_fill=(*_contrast(color), 255)
     )
 
-    return tile.rotate(
-        angle,
-        expand=True,
-        resample=Image.Resampling.BICUBIC
+    # Небольшой блик по верхней кромке.
+    d.text(
+        (x - 1, y - 2),
+        text,
+        font=font,
+        fill=(255, 255, 255, 45)
     )
 
+    return _rotate(tile, angle)
 
-def _draw_spray(img, cx, cy, color, radius, rng):
-    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+
+def _make_spray(canvas, cx, cy, color, radius, rng):
+    layer = Image.new(
+        "RGBA", canvas.size, (0, 0, 0, 0)
+    )
+
     d = ImageDraw.Draw(layer, "RGBA")
 
-    for _ in range(rng.randint(35, 75)):
-        angle = rng.uniform(0, math.pi * 2)
+    # Мелкий аэрозольный туман.
+    for _ in range(rng.randint(70, 130)):
+        angle = rng.uniform(0, math.tau)
         distance = rng.uniform(0, radius)
 
         x = int(cx + math.cos(angle) * distance)
         y = int(cy + math.sin(angle) * distance)
 
-        dot = rng.choice([1, 1, 2, 2, 3, 4])
-        alpha = rng.randint(55, 180)
+        dot = rng.choice([1, 1, 1, 2, 2, 3])
+        alpha = rng.randint(25, 115)
 
         d.ellipse(
-            (x - dot, y - dot, x + dot, y + dot),
+            (x-dot, y-dot, x+dot, y+dot),
             fill=(*color, alpha)
         )
 
-    img.alpha_composite(layer)
+    # Более крупные капли.
+    for _ in range(rng.randint(8, 18)):
+        angle = rng.uniform(0, math.tau)
+        distance = rng.uniform(0, radius * 1.15)
+
+        x = int(cx + math.cos(angle) * distance)
+        y = int(cy + math.sin(angle) * distance)
+
+        dot = rng.randint(2, 5)
+
+        d.ellipse(
+            (x-dot, y-dot, x+dot, y+dot),
+            fill=(*color, rng.randint(100, 210))
+        )
+
+    canvas.alpha_composite(layer)
 
 
-def _place_tile(img, tile, cx, cy):
-    x = int(cx - tile.width / 2)
-    y = int(cy - tile.height / 2)
+def _make_splatter(canvas, cx, cy, color, radius, rng):
+    d = ImageDraw.Draw(canvas, "RGBA")
 
-    img.alpha_composite(tile, (x, y))
+    for _ in range(rng.randint(12, 25)):
+        angle = rng.uniform(0, math.tau)
+        distance = rng.uniform(0, radius)
+
+        x = int(cx + math.cos(angle) * distance)
+        y = int(cy + math.sin(angle) * distance)
+
+        rx = rng.randint(1, 5)
+        ry = rng.randint(1, 4)
+
+        d.ellipse(
+            (x-rx, y-ry, x+rx, y+ry),
+            fill=(*color, rng.randint(100, 220))
+        )
+
+    # Несколько вытянутых потёков.
+    for _ in range(rng.randint(2, 5)):
+        x = cx + rng.randint(-radius, radius)
+        y = cy + rng.randint(-radius, radius)
+
+        length = rng.randint(5, max(6, radius // 3))
+
+        d.line(
+            (x, y, x+rng.randint(-3, 3), y+length),
+            fill=(*color, rng.randint(100, 190)),
+            width=rng.randint(1, 3)
+        )
 
 
 def draw_abc_overlay(w, h, rng, colors,
                      progress=0.5, is_anim=False):
 
-    img = Image.new(
-        "RGBA",
-        (w, h),
-        (0, 0, 0, 0)
-    )
+    w = max(1, int(w))
+    h = max(1, int(h))
 
-    if w < 1 or h < 1:
-        return img
+    img = Image.new(
+        "RGBA", (w, h), (0, 0, 0, 0)
+    )
 
     if not colors:
         colors = [(235, 235, 235)]
 
-    # Стабильная композиция на протяжении анимации.
-    base_seed = rng.randint(1, 999999)
-    local_rng = random.Random(base_seed)
+    # Фиксируем композицию для всей анимации.
+    local_rng = random.Random(
+        rng.randint(1, 999999)
+    )
 
-    p = max(0.0, min(1.0, float(progress))) if is_anim else 1.0
+    p = max(0.0, min(1.0, float(progress)))
 
     mode = local_rng.choice([
         "stencil",
@@ -257,22 +377,24 @@ def draw_abc_overlay(w, h, rng, colors,
     elif mode == "newspaper":
         count = local_rng.randint(5, 10)
     elif mode == "letters":
-        count = local_rng.randint(8, 15)
+        count = local_rng.randint(7, 13)
     else:
-        count = local_rng.randint(10, 20)
+        count = local_rng.randint(9, 17)
 
     min_dim = min(w, h)
 
     for i in range(count):
-        # Появление отдельных элементов без смены композиции.
         if is_anim:
             reveal = p * count - i
+
             if reveal <= 0:
                 continue
-        else:
-            reveal = 1.0
 
-        color = _get_color(colors, local_rng)
+            fade = min(1.0, reveal)
+        else:
+            fade = 1.0
+
+        color = _color(colors, local_rng)
 
         if mode == "stencil":
             kind = "stencil"
@@ -280,52 +402,45 @@ def draw_abc_overlay(w, h, rng, colors,
             kind = "newspaper"
         elif mode == "letters":
             kind = "letter"
+        elif mode == "spray":
+            kind = "spray"
         else:
             kind = local_rng.choice([
                 "stencil",
                 "newspaper",
-                "letter"
+                "letter",
+                "spray"
             ])
 
         if kind == "stencil":
             text = local_rng.choice(WORDS)
             size = local_rng.randint(
-                max(45, min_dim // 13),
-                max(90, min_dim // 6)
+                max(40, min_dim // 14),
+                max(75, min_dim // 6)
             )
+
         elif kind == "newspaper":
             text = local_rng.choice(WORDS)
             size = local_rng.randint(
-                max(34, min_dim // 18),
-                max(75, min_dim // 9)
+                max(30, min_dim // 20),
+                max(65, min_dim // 10)
             )
-        else:
+
+        elif kind == "letter":
             text = local_rng.choice(CHARS)
             size = local_rng.randint(
-                max(65, min_dim // 9),
-                max(150, min_dim // 3)
+                max(60, min_dim // 10),
+                max(140, min_dim // 3)
             )
+
+        else:
+            text = ""
+            size = 0
 
         angle = local_rng.choice([
             0, 0, 0, -8, 8, -15, 15,
             -25, 25, 90, -90
         ])
-
-        if kind == "stencil":
-            tile = _draw_stencil(
-                img, text, color, size,
-                local_rng, angle
-            )
-        elif kind == "newspaper":
-            tile = _draw_cutout(
-                text, color, size,
-                local_rng, angle
-            )
-        else:
-            tile = _draw_bold_letter(
-                text, color, size,
-                local_rng, angle
-            )
 
         cx = local_rng.randint(
             int(w * 0.10),
@@ -337,15 +452,63 @@ def draw_abc_overlay(w, h, rng, colors,
             max(int(h * 0.10), int(h * 0.90))
         )
 
-        _place_tile(img, tile, cx, cy)
+        if kind == "stencil":
+            tile = _make_stencil(
+                text, color, size,
+                local_rng, angle
+            )
 
-        if kind == "stencil" and local_rng.random() < 0.35:
-            _draw_spray(
+        elif kind == "newspaper":
+            tile = _make_newspaper(
+                text, color, size,
+                local_rng, angle
+            )
+
+        elif kind == "letter":
+            tile = _make_letter(
+                text, color, size,
+                local_rng, angle
+            )
+
+        else:
+            _make_spray(
                 img,
                 cx,
                 cy,
                 color,
-                max(15, min_dim // 14),
+                max(20, min_dim // 13),
+                local_rng
+            )
+            continue
+
+        # Плавное проявление элемента.
+        if fade < 1.0:
+            alpha = tile.getchannel("A")
+            tile.putalpha(
+                alpha.point(
+                    lambda a: int(a * fade)
+                )
+            )
+
+        _paste_clipped(img, tile, cx, cy)
+
+        if kind == "stencil" and local_rng.random() < 0.45:
+            _make_spray(
+                img,
+                cx,
+                cy,
+                color,
+                max(15, min_dim // 15),
+                local_rng
+            )
+
+        if local_rng.random() < 0.18:
+            _make_splatter(
+                img,
+                cx,
+                cy,
+                color,
+                max(12, min_dim // 18),
                 local_rng
             )
 
