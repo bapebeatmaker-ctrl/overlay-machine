@@ -10,56 +10,53 @@ def _rgba(color, alpha=255):
         int(color[0]),
         int(color[1]),
         int(color[2]),
-        max(0, min(255, int(alpha))),
+        max(0, min(255, int(alpha)))
     )
 
 
 def _mix(a, b, t):
     t = max(0.0, min(1.0, t))
     return tuple(
-        int(a[i] * (1.0 - t) + b[i] * t)
+        int(a[i] * (1-t) + b[i] * t)
         for i in range(3)
     )
 
 
 def _smooth(t):
     t = max(0.0, min(1.0, t))
-    return t * t * (3.0 - 2.0 * t)
+    return t*t*(3-2*t)
 
 
-def _curve(points, steps=80):
-    """Catmull-Rom interpolation for natural flowing strokes."""
+def _curve(points, steps=90):
     if len(points) < 2:
         return points
 
     extended = [points[0]] + list(points) + [points[-1]]
     result = []
 
-    for i in range(1, len(extended) - 2):
-        p0 = extended[i - 1]
-        p1 = extended[i]
-        p2 = extended[i + 1]
-        p3 = extended[i + 2]
+    for i in range(1, len(extended)-2):
+        p0, p1 = extended[i], extended[i+1]
+        p_before, p_after = extended[i-1], extended[i+2]
 
-        count = max(4, steps // (len(points) - 1))
+        count = max(4, steps // (len(points)-1))
 
         for j in range(count):
-            t = j / count
-            t2 = t * t
-            t3 = t2 * t
+            t = j/count
+            t2 = t*t
+            t3 = t2*t
 
             x = 0.5 * (
-                2 * p1[0]
-                + (-p0[0] + p2[0]) * t
-                + (2*p0[0] - 5*p1[0] + 4*p2[0] - p3[0]) * t2
-                + (-p0[0] + 3*p1[0] - 3*p2[0] + p3[0]) * t3
+                2*p0[0]
+                + (-p_before[0]+p1[0])*t
+                + (2*p_before[0]-5*p0[0]+4*p1[0]-p1[0])*t2
+                + (-p_before[0]+3*p0[0]-3*p1[0]+p1[0])*t3
             )
 
             y = 0.5 * (
-                2 * p1[1]
-                + (-p0[1] + p2[1]) * t
-                + (2*p0[1] - 5*p1[1] + 4*p2[1] - p3[1]) * t2
-                + (-p0[1] + 3*p1[1] - 3*p2[1] + p3[1]) * t3
+                2*p0[1]
+                + (-p_before[1]+p1[1])*t
+                + (2*p_before[1]-5*p0[1]+4*p1[1]-p1[1])*t2
+                + (-p_before[1]+3*p0[1]-3*p1[1]+p1[1])*t3
             )
 
             result.append((int(x), int(y)))
@@ -68,39 +65,45 @@ def _curve(points, steps=80):
     return result
 
 
-def _stroke_mask(size, points, widths):
-    """Build a variable-width stroke mask."""
+def _stroke_mask(size, points, width_start, width_end=None):
     mask = Image.new("L", size, 0)
     draw = ImageDraw.Draw(mask)
 
     if len(points) < 2:
         return mask
 
-    for i in range(len(points) - 1):
-        t = i / max(1, len(points) - 2)
-        width = int(
-            widths[0] * (1.0 - t) + widths[1] * t
+    if width_end is None:
+        width_end = width_start
+
+    total = len(points)-1
+
+    for i in range(total):
+        t = i/total
+        width = max(
+            1,
+            int(width_start*(1-t) + width_end*t)
         )
-        width = max(1, width)
 
         draw.line(
-            [points[i], points[i + 1]],
+            [points[i], points[i+1]],
             fill=255,
-            width=width,
+            width=width
         )
 
-        r = max(1, width // 2)
         x, y = points[i]
+        r = max(1, width//2)
+
         draw.ellipse(
             (x-r, y-r, x+r, y+r),
-            fill=255,
+            fill=255
         )
 
     x, y = points[-1]
-    r = max(1, widths[1] // 2)
+    r = max(1, width_end//2)
+
     draw.ellipse(
         (x-r, y-r, x+r, y+r),
-        fill=255,
+        fill=255
     )
 
     return mask
@@ -110,285 +113,360 @@ def _paint_mask(canvas, mask, color, alpha=255):
     layer = Image.new(
         "RGBA",
         canvas.size,
-        _rgba(color, alpha),
+        _rgba(color, alpha)
     )
+
+    transparent = Image.new(
+        "RGBA",
+        canvas.size,
+        (0, 0, 0, 0)
+    )
+
     canvas.alpha_composite(
-        Image.composite(
-            layer,
-            Image.new("RGBA", canvas.size, (0, 0, 0, 0)),
-            mask,
-        )
+        Image.composite(layer, transparent, mask)
     )
 
 
-def _draw_calligraphy(canvas, rng, color, w, h, progress, is_anim):
-    """Large expressive marker and brush lettering strokes."""
-    scale = max(1.0, min(w, h) / 900.0)
+def _draw_calligraphy(canvas, rng, color, scale):
+    w, h = canvas.size
 
-    margin = int(0.07 * min(w, h))
-    cx = rng.randint(margin, max(margin, w - margin))
-    cy = rng.randint(margin, max(margin, h - margin))
+    cx = rng.randint(int(w*.12), int(w*.88))
+    cy = rng.randint(int(h*.12), int(h*.88))
 
-    length = rng.uniform(0.20, 0.48) * min(w, h)
-    direction = rng.uniform(-0.9, 0.9)
+    length = rng.uniform(.22, .48)*min(w, h)
+    angle = rng.uniform(-1.0, 1.0)
 
     start = (
-        cx - math.cos(direction) * length * 0.5,
-        cy - math.sin(direction) * length * 0.5,
+        cx-math.cos(angle)*length*.5,
+        cy-math.sin(angle)*length*.5
     )
 
     end = (
-        cx + math.cos(direction) * length * 0.5,
-        cy + math.sin(direction) * length * 0.5,
+        cx+math.cos(angle)*length*.5,
+        cy+math.sin(angle)*length*.5
     )
 
-    bend = rng.uniform(-0.35, 0.35) * length
+    bend = rng.uniform(-.35, .35)*length
 
     controls = [
         start,
-        (
-            cx - length * 0.18,
-            cy + bend * 0.25,
-        ),
-        (
-            cx + length * 0.16,
-            cy - bend * 0.35,
-        ),
-        end,
+        (cx-length*.18, cy+bend*.25),
+        (cx+length*.16, cy-bend*.35),
+        end
     ]
 
-    points = _curve(controls, 90)
+    points = _curve(controls, 100)
 
-    width = max(3, int(scale * rng.uniform(12, 30)))
+    width = max(4, int(scale*rng.uniform(14, 34)))
 
     mask = _stroke_mask(
         canvas.size,
         points,
-        (width, max(2, int(width * 0.12))),
+        width,
+        max(2, int(width*.12))
     )
 
-    # Dark offset gives the paint a slightly raised edge.
-    shadow = Image.new("L", canvas.size, 0)
-    shadow_draw = ImageDraw.Draw(shadow)
-    shadow_draw.bitmap((0, 0), mask)
-
-    shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    # Тень под толстым мазком.
     shadow_mask = Image.new("L", canvas.size, 0)
-    shadow_mask.paste(mask, (int(scale * 3), int(scale * 4)))
-    shadow.putalpha(shadow_mask.point(lambda p: int(p * 0.35)))
-    canvas.alpha_composite(shadow)
+    shadow_mask.paste(mask, (int(scale*4), int(scale*5)))
 
-    _paint_mask(canvas, mask, color, rng.randint(190, 245))
+    _paint_mask(
+        canvas,
+        shadow_mask,
+        (0, 0, 0),
+        75
+    )
 
-    # Thin highlight follows one edge of the brush stroke.
-    if rng.random() < 0.65:
-        highlight = _mix(color, (255, 255, 255), 0.45)
+    _paint_mask(
+        canvas,
+        mask,
+        color,
+        rng.randint(195, 245)
+    )
+
+    # Светлая кромка.
+    if rng.random() < .75:
+        highlight = _mix(color, (255, 255, 255), .48)
+
         thin = _stroke_mask(
             canvas.size,
             points[::3],
-            (max(1, width // 8), 1),
+            max(1, width//9),
+            1
         )
-        _paint_mask(canvas, thin, highlight, 125)
+
+        _paint_mask(canvas, thin, highlight, 135)
 
 
-def _draw_spray(canvas, rng, color, w, h, progress, is_anim):
-    """Dense aerosol center with a soft overspray halo."""
-    scale = max(1.0, min(w, h) / 900.0)
+def _draw_spray(canvas, rng, color, scale):
+    w, h = canvas.size
 
-    cx = rng.randint(int(w * 0.08), int(w * 0.92))
-    cy = rng.randint(int(h * 0.08), int(h * 0.92))
+    cx = rng.randint(int(w*.08), int(w*.92))
+    cy = rng.randint(int(h*.08), int(h*.92))
 
-    radius_x = rng.randint(
-        max(20, int(w * 0.035)),
-        max(25, int(w * 0.12)),
+    rx = rng.uniform(.035, .12)*w
+    ry = rng.uniform(.018, .075)*h
+
+    spray = Image.new(
+        "RGBA",
+        canvas.size,
+        (0, 0, 0, 0)
     )
-    radius_y = rng.randint(
-        max(20, int(h * 0.018)),
-        max(25, int(h * 0.07)),
-    )
 
-    spray = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(spray)
 
-    count = int(180 * scale)
+    count = int(450*scale)
 
+    # Мелкие частицы вокруг пятна.
     for _ in range(count):
         angle = rng.uniform(0, math.tau)
-        distance = rng.random() ** 0.55
+        distance = rng.random()**.48
 
-        x = cx + math.cos(angle) * radius_x * distance
-        y = cy + math.sin(angle) * radius_y * distance
+        x = cx+math.cos(angle)*rx*distance
+        y = cy+math.sin(angle)*ry*distance
 
-        dot_size = rng.choices(
+        size = rng.choices(
             [1, 2, 3, 4, 5],
-            weights=[35, 30, 20, 10, 5],
+            weights=[40, 28, 18, 10, 4]
         )[0]
 
-        alpha = rng.randint(20, 105)
+        alpha = rng.randint(20, 125)
 
         draw.ellipse(
             (
-                int(x - dot_size),
-                int(y - dot_size),
-                int(x + dot_size),
-                int(y + dot_size),
+                int(x-size),
+                int(y-size),
+                int(x+size),
+                int(y+size)
             ),
-            fill=_rgba(color, alpha),
+            fill=_rgba(color, alpha)
         )
 
-    # A soft cloud around the dense center.
+    # Мягкое облако аэрозоля.
     halo = spray.filter(
-        ImageFilter.GaussianBlur(max(2, int(scale * 5)))
+        ImageFilter.GaussianBlur(max(2, int(scale*7)))
     )
 
     canvas.alpha_composite(halo)
     canvas.alpha_composite(spray)
 
-
-def _draw_splatter(canvas, rng, color, w, h, progress, is_anim):
-    """Irregular impact splashes and elongated paint drops."""
-    scale = max(1.0, min(w, h) / 900.0)
-
-    cx = rng.randint(int(w * 0.08), int(w * 0.92))
-    cy = rng.randint(int(h * 0.08), int(h * 0.92))
-
-    radius = rng.uniform(12, 42) * scale
+    # Несколько более крупных капель в центре.
     draw = ImageDraw.Draw(canvas)
 
-    # Uneven central impact.
-    vertices = []
-    for i in range(18):
-        angle = math.tau * i / 18
-        r = radius * rng.uniform(0.45, 1.25)
-        vertices.append(
+    for _ in range(35):
+        x = rng.gauss(cx, rx*.35)
+        y = rng.gauss(cy, ry*.35)
+        r = rng.uniform(1, 4)*scale
+
+        draw.ellipse(
             (
-                int(cx + math.cos(angle) * r),
-                int(cy + math.sin(angle) * r * 0.75),
-            )
+                int(x-r),
+                int(y-r),
+                int(x+r),
+                int(y+r)
+            ),
+            fill=_rgba(color, rng.randint(100, 220))
         )
+
+
+def _draw_splatter(canvas, rng, color, scale):
+    w, h = canvas.size
+
+    cx = rng.randint(int(w*.08), int(w*.92))
+    cy = rng.randint(int(h*.08), int(h*.92))
+
+    radius = rng.uniform(15, 48)*scale
+    draw = ImageDraw.Draw(canvas)
+
+    vertices = []
+
+    for i in range(24):
+        angle = math.tau*i/24
+        r = radius*rng.uniform(.45, 1.3)
+
+        vertices.append((
+            int(cx+math.cos(angle)*r),
+            int(cy+math.sin(angle)*r*.75)
+        ))
 
     draw.polygon(
         vertices,
-        fill=_rgba(color, rng.randint(145, 225)),
+        fill=_rgba(color, rng.randint(145, 225))
     )
 
-    # Long irregular splashes.
-    for _ in range(rng.randint(9, 22)):
+    # Лучи и разлетающиеся капли.
+    for _ in range(rng.randint(15, 32)):
         angle = rng.uniform(0, math.tau)
-        distance = rng.uniform(0.7, 2.8) * radius
+        distance = rng.uniform(.7, 3.2)*radius
 
-        x = cx + math.cos(angle) * distance
-        y = cy + math.sin(angle) * distance
+        x = cx+math.cos(angle)*distance
+        y = cy+math.sin(angle)*distance
 
-        length = rng.uniform(3, 18) * scale
-        width = rng.uniform(1, 4) * scale
+        length = rng.uniform(3, 22)*scale
 
-        ex = x + math.cos(angle) * length
-        ey = y + math.sin(angle) * length
+        ex = x+math.cos(angle)*length
+        ey = y+math.sin(angle)*length
 
         draw.line(
             (int(x), int(y), int(ex), int(ey)),
-            fill=_rgba(color, rng.randint(100, 220)),
-            width=max(1, int(width)),
+            fill=_rgba(color, rng.randint(90, 225)),
+            width=max(1, int(rng.uniform(1, 4)*scale))
         )
 
-        r = rng.uniform(1, 4) * scale
+        r = rng.uniform(1, 4)*scale
+
         draw.ellipse(
             (
                 int(ex-r),
                 int(ey-r),
                 int(ex+r),
-                int(ey+r),
+                int(ey+r)
             ),
-            fill=_rgba(color, rng.randint(100, 220)),
+            fill=_rgba(color, rng.randint(100, 225))
         )
 
-    # Gravity-driven drips.
-    for _ in range(rng.randint(2, 6)):
-        x = cx + rng.uniform(-radius, radius)
-        y = cy + radius * 0.3
-        drip_length = rng.uniform(15, 75) * scale
+    # Длинные капли вниз.
+    for _ in range(rng.randint(2, 7)):
+        x = cx+rng.uniform(-radius, radius)
+        y = cy+radius*.3
+        length = rng.uniform(15, 80)*scale
 
         draw.line(
             (
                 int(x),
                 int(y),
-                int(x + rng.uniform(-3, 3) * scale),
-                int(y + drip_length),
+                int(x+rng.uniform(-3, 3)*scale),
+                int(y+length)
             ),
             fill=_rgba(color, rng.randint(110, 210)),
-            width=max(1, int(rng.uniform(2, 5) * scale)),
+            width=max(1, int(rng.uniform(2, 5)*scale))
         )
 
 
-def _draw_dry_brush(canvas, rng, color, w, h, progress, is_anim):
-    """Ragged dry-brush streaks with broken pigment coverage."""
-    scale = max(1.0, min(w, h) / 900.0)
+def _draw_dry_brush(canvas, rng, color, scale):
+    w, h = canvas.size
 
     x1 = rng.randint(0, w)
     y1 = rng.randint(0, h)
-    x2 = x1 + rng.randint(-int(w * 0.35), int(w * 0.35))
-    y2 = y1 + rng.randint(-int(h * 0.12), int(h * 0.12))
 
-    dx = x2 - x1
-    dy = y2 - y1
-    length = math.hypot(dx, dy) or 1.0
+    x2 = x1+rng.randint(-int(w*.35), int(w*.35))
+    y2 = y1+rng.randint(-int(h*.12), int(h*.12))
 
-    nx = -dy / length
-    ny = dx / length
+    dx = x2-x1
+    dy = y2-y1
+
+    length = math.hypot(dx, dy) or 1
+
+    nx = -dy/length
+    ny = dx/length
 
     draw = ImageDraw.Draw(canvas)
 
-    fibers = rng.randint(28, 65)
+    fibers = rng.randint(35, 75)
 
-    for i in range(fibers):
-        offset = rng.uniform(-18, 18) * scale
-        start_t = rng.uniform(0, 0.20)
-        end_t = rng.uniform(0.65, 1.0)
+    for _ in range(fibers):
+        offset = rng.uniform(-22, 22)*scale
 
-        sx = x1 + dx * start_t + nx * offset
-        sy = y1 + dy * start_t + ny * offset
-        ex = x1 + dx * end_t + nx * offset * rng.uniform(0.65, 1.2)
-        ey = y1 + dy * end_t + ny * offset * rng.uniform(0.65, 1.2)
+        start_t = rng.uniform(0, .2)
+        end_t = rng.uniform(.65, 1)
+
+        sx = x1+dx*start_t+nx*offset
+        sy = y1+dy*start_t+ny*offset
+
+        ex = x1+dx*end_t+nx*offset*rng.uniform(.65, 1.2)
+        ey = y1+dy*end_t+ny*offset*rng.uniform(.65, 1.2)
 
         draw.line(
             (int(sx), int(sy), int(ex), int(ey)),
-            fill=_rgba(color, rng.randint(35, 150)),
-            width=max(1, int(rng.uniform(1, 4) * scale)),
+            fill=_rgba(color, rng.randint(35, 155)),
+            width=max(1, int(rng.uniform(1, 4)*scale))
         )
 
 
-def _draw_drips(canvas, rng, color, w, h, progress, is_anim):
-    """A few thick gravity-driven paint runs."""
-    scale = max(1.0, min(w, h) / 900.0)
+def _draw_drips(canvas, rng, color, scale):
+    w, h = canvas.size
     draw = ImageDraw.Draw(canvas)
 
-    for _ in range(rng.randint(2, 5)):
+    for _ in range(rng.randint(3, 7)):
         x = rng.randint(0, w)
-        y = rng.randint(0, int(h * 0.8))
+        y = rng.randint(0, int(h*.78))
 
-        length = rng.uniform(20, 95) * scale
-        width = rng.uniform(2, 7) * scale
+        length = rng.uniform(20, 115)*scale
+        width = max(2, int(rng.uniform(2, 8)*scale))
 
-        end_x = x + rng.uniform(-4, 4) * scale
-        end_y = y + length
+        end_x = x+rng.uniform(-5, 5)*scale
+        end_y = y+length
+
+        alpha = rng.randint(120, 220)
 
         draw.line(
             (x, y, int(end_x), int(end_y)),
-            fill=_rgba(color, rng.randint(115, 205)),
-            width=max(1, int(width)),
+            fill=_rgba(color, alpha),
+            width=width
         )
 
-        r = max(1, int(width * 0.65))
+        r = max(2, int(width*.7))
+
         draw.ellipse(
             (
                 int(end_x-r),
                 int(end_y-r),
                 int(end_x+r),
-                int(end_y+r),
+                int(end_y+r)
             ),
-            fill=_rgba(color, rng.randint(120, 210)),
+            fill=_rgba(color, alpha)
         )
+
+
+def _draw_roller(canvas, rng, color, scale):
+    w, h = canvas.size
+
+    x = rng.randint(int(w*.05), int(w*.65))
+    y = rng.randint(int(h*.1), int(h*.85))
+
+    length = rng.uniform(.18, .42)*min(w, h)
+    angle = rng.uniform(-.8, .8)
+
+    dx = math.cos(angle)*length
+    dy = math.sin(angle)*length
+
+    width = max(5, int(rng.uniform(12, 30)*scale))
+
+    points = [
+        (int(x), int(y)),
+        (int(x+dx*.5), int(y+dy*.5)),
+        (int(x+dx), int(y+dy))
+    ]
+
+    mask = _stroke_mask(
+        canvas.size,
+        points,
+        width,
+        max(2, width//3)
+    )
+
+    # Неровные края валика.
+    rough = Image.new("L", canvas.size, 0)
+    rough_draw = ImageDraw.Draw(rough)
+
+    rough_draw.bitmap((0, 0), mask)
+
+    for _ in range(100):
+        px = rng.randint(max(0, x-int(length)), min(w-1, x+int(length)))
+        py = rng.randint(max(0, y-int(length)), min(h-1, y+int(length)))
+
+        if rng.random() < .5:
+            rough_draw.ellipse(
+                (px-2, py-2, px+2, py+2),
+                fill=0
+            )
+
+    _paint_mask(
+        canvas,
+        rough,
+        color,
+        rng.randint(155, 220)
+    )
 
 
 def draw_paint_and_spray(
@@ -397,33 +475,40 @@ def draw_paint_and_spray(
     rng,
     colors,
     progress=0.5,
-    is_anim=False,
+    is_anim=False
 ):
     """
     Slot 1: ART.
 
-    Transparent multi-layer street-art overlay.
-    Supports user palette, deterministic random seed,
-    static generation and animated progress.
+    Street art, aerosol, paint splashes,
+    calligraphy, dry brush, roller marks and drips.
+    Transparent RGBA overlay.
     """
 
-    image = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    w = max(1, int(w))
+    h = max(1, int(h))
 
-    palette = [
-        tuple(max(0, min(255, int(v))) for v in c[:3])
-        for c in colors
-        if isinstance(c, (tuple, list)) and len(c) >= 3
-    ]
+    image = Image.new(
+        "RGBA",
+        (w, h),
+        (0, 0, 0, 0)
+    )
+
+    palette = []
+
+    for color in colors or []:
+        try:
+            palette.append(tuple(
+                max(0, min(255, int(v)))
+                for v in color[:3]
+            ))
+        except (TypeError, ValueError):
+            pass
 
     if not palette:
         palette = [(245, 245, 245)]
 
-    # Each animation frame uses the same composition seed
-    # supplied by generator.py. Progress controls reveal.
-    if is_anim:
-        reveal = _smooth(progress)
-    else:
-        reveal = 1.0
+    scale = max(1.0, min(w, h)/900.0)
 
     effects = [
         "calligraphy",
@@ -431,46 +516,56 @@ def draw_paint_and_spray(
         "splatter",
         "dry_brush",
         "drips",
+        "roller"
     ]
 
     rng.shuffle(effects)
 
-    visible_count = max(
-        1,
-        min(
-            len(effects),
-            int(math.ceil(reveal * len(effects))),
-        ),
-    )
-
-    effects = effects[:visible_count]
+    # Случайно выбираем несколько разных типов краски.
+    count = rng.randint(3, 6)
+    effects = effects[:count]
 
     for index, effect in enumerate(effects):
         color = palette[index % len(palette)]
 
         if effect == "calligraphy":
             _draw_calligraphy(
-                image, rng, color, w, h, progress, is_anim
+                image, rng, color, scale
             )
 
         elif effect == "spray":
             _draw_spray(
-                image, rng, color, w, h, progress, is_anim
+                image, rng, color, scale
             )
 
         elif effect == "splatter":
             _draw_splatter(
-                image, rng, color, w, h, progress, is_anim
+                image, rng, color, scale
             )
 
         elif effect == "dry_brush":
             _draw_dry_brush(
-                image, rng, color, w, h, progress, is_anim
+                image, rng, color, scale
             )
 
         elif effect == "drips":
             _draw_drips(
-                image, rng, color, w, h, progress, is_anim
+                image, rng, color, scale
             )
+
+        elif effect == "roller":
+            _draw_roller(
+                image, rng, color, scale
+            )
+
+    # Плавное появление готовой композиции при анимации.
+    reveal = _smooth(progress) if is_anim else 1.0
+
+    if reveal < 1.0:
+        alpha = image.getchannel("A")
+        alpha = alpha.point(
+            lambda a: int(a*reveal)
+        )
+        image.putalpha(alpha)
 
     return image
