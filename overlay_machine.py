@@ -1,113 +1,733 @@
-import os, random, threading, tkinter as tk
-from tkinter import ttk, filedialog, colorchooser
+
+import random
+import threading
+import tkinter as tk
+from tkinter import ttk, filedialog, colorchooser, messagebox
+
 from PIL import Image, ImageTk
+
 from generator import CATEGORIES, compose_frame
 from exporter import make_preview_image, render_animation_frames
 from save_helper import run_export_thread
 import img_overlay
 
-try: import windnd
-except Exception: windnd = None
+try:
+    import windnd
+except Exception:
+    windnd = None
 
-IMG_TYPES = [("Images", "*.jpg *.jpeg *.png *.webp *.gif *.bmp *.tiff *.psd"), ("All", "*.*")]
-def _hex(rgb): return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
+
+IMG_TYPES = [
+    ("Изображения", "*.jpg *.jpeg *.png *.webp *.gif *.bmp *.tiff *.psd"),
+    ("Все файлы", "*.*"),
+]
+
+BG = "#17191e"
+PANEL = "#20232a"
+FIELD = "#14161b"
+TEXT = "#f0f0f0"
+MUTED = "#9ca3af"
+
+
+def _hex(rgb):
+    return "#{:02x}{:02x}{:02x}".format(*rgb)
+
 
 class OverlayMachine:
     def __init__(self, root):
-        self.root = root; self.root.title("OVERLAY MACHINE"); self.root.geometry("1160x1040"); self.root.configure(bg="#17191e")
-        self.seed = random.randint(1, 999999); self.image, self.frames, self.photo, self.user_path = None, [], None, None
-        self.anim_idx, self.anim_run, self.busy = 0, False, False
-        self.colors, self.bg_color = [(255, 255, 255), (239, 68, 68), (30, 30, 35)], (20, 20, 20)
-        self.ratios = {"9:16 — Вертикальный (1080x1920 Shorts)": (1080, 1920), "16:9 — Горизонтальный (1920x1080)": (1920, 1080), "1:1 — Квадрат (1080x1080)": (1080, 1080), "4:5 — Портрет (1080x1350)": (1080, 1350)}
+        self.root = root
+        self.root.title("OVERLAY MACHINE")
+        self.root.geometry("1180x740")
+        self.root.minsize(900, 620)
+        self.root.configure(bg=BG)
+        self.root.maxsize(1800, 760)
+
+        self.seed = random.randint(1, 999999)
+        self.image = None
+        self.frames = []
+        self.photo = None
+        self.user_path = None
+
+        self.anim_idx = 0
+        self.anim_run = False
+        self.busy = False
+        self.colors = [
+            (255, 255, 255),
+            (239, 68, 68),
+            (30, 30, 35),
+        ]
+        self.bg_color = (20, 20, 20)
+
+        self.ratios = {
+            "9:16 — Shorts (1080×1920)": (1080, 1920),
+            "16:9 — Видео (1920×1080)": (1920, 1080),
+            "1:1 — Квадрат (1080×1080)": (1080, 1080),
+            "4:5 — Портрет (1080×1350)": (1080, 1350),
+        }
+
         self._build_ui()
-        if windnd: windnd.hook_dropfiles(self.root, func=lambda f: self._load_user_img(f[0].decode("mbcs", errors="ignore") if isinstance(f[0], bytes) else str(f[0])))
+
+        if windnd:
+            try:
+                windnd.hook_dropfiles(
+                    self.root,
+                    func=self._drop_files
+                )
+            except Exception:
+                pass
+
+        self.root.after(200, lambda: self._render_static(False))
+
+    def _drop_files(self, files):
+        if not files:
+            return
+
+        path = files[0]
+        if isinstance(path, bytes):
+            path = path.decode("mbcs", errors="ignore")
+
+        self.root.after(
+            0,
+            lambda p=str(path): self._load_user_img(p)
+        )
 
     def _build_ui(self):
-        main = tk.Frame(self.root, bg="#17191e"); main.pack(fill="both", expand=True, padx=14, pady=10)
-        left = tk.Frame(main, bg="#20232a", width=360); left.pack(side="left", fill="y", padx=(0, 12)); left.pack_propagate(False)
-        right = tk.Frame(main, bg="#20232a"); right.pack(side="right", fill="both", expand=True)
-        tk.Label(left, text="OVERLAY MACHINE", bg="#20232a", fg="#ef4444", font=("Arial", 14, "bold")).pack(anchor="w", padx=12, pady=(6, 4))
-        tk.Label(left, text="1. Категории (Ctrl для нескольких):", bg="#20232a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w", padx=12)
-        self.cat_list = tk.Listbox(left, selectmode=tk.EXTENDED, height=20, bg="#14161b", fg="#f0f0f0", selectbackground="#3b82f6", relief="flat", font=("Arial", 9), exportselection=False)
-        self.cat_list.pack(fill="x", padx=12); [self.cat_list.insert(tk.END, c) for c in CATEGORIES]; self.cat_list.selection_set(0)
-        tk.Label(left, text="2. Цвета элементов и фон MP4:", bg="#20232a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w", padx=12, pady=(5, 2))
-        cf = tk.Frame(left, bg="#20232a"); cf.pack(fill="x", padx=12); self.col_btns = []
-        for i in range(3):
-            b = tk.Button(cf, text="", command=lambda idx=i: self._pick_col(idx), bg=_hex(self.colors[i]), relief="flat", height=1)
-            b.pack(side="left", fill="x", expand=True, padx=2, ipady=4); self.col_btns.append(b)
-        self.bg_btn = tk.Button(cf, text="Фон", command=self._pick_bg, bg=_hex(self.bg_color), fg="white", relief="flat", font=("Arial", 8, "bold"))
-        self.bg_btn.pack(side="left", fill="x", expand=True, padx=2, ipady=3)
-        tk.Label(left, text="3. Размер кадра:", bg="#20232a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w", padx=12, pady=(4, 1))
-        self.ratio_var = tk.StringVar(value="9:16 — Вертикальный (1080x1920 Shorts)")
-        ttk.Combobox(left, textvariable=self.ratio_var, values=list(self.ratios.keys()), state="readonly").pack(fill="x", padx=12)
-        tk.Label(left, text="4. Тип оверлея:", bg="#20232a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w", padx=12, pady=(4, 0))
-        self.mode_var = tk.StringVar(value="static")
-        tk.Radiobutton(left, text="Статичный (PNG)", variable=self.mode_var, value="static", bg="#20232a", fg="white", selectcolor="#14161b", activebackground="#20232a", font=("Arial", 8)).pack(anchor="w", padx=16)
-        tk.Radiobutton(left, text="Анимированный (Видео)", variable=self.mode_var, value="anim", bg="#20232a", fg="white", selectcolor="#14161b", activebackground="#20232a", font=("Arial", 8)).pack(anchor="w", padx=16)
-        tk.Label(left, text="5. Длительность анимации (сек):", bg="#20232a", fg="white", font=("Arial", 9, "bold")).pack(anchor="w", padx=12, pady=(3, 1))
-        self.dur_var = tk.StringVar(value="3"); ttk.Combobox(left, textvariable=self.dur_var, values=["3", "5", "10", "15"], state="readonly").pack(fill="x", padx=12)
-        tk.Button(left, text="6. GENERATE (Создать)", command=lambda: self._render_static(True), bg="#3b82f6", fg="white", relief="flat", font=("Arial", 9, "bold")).pack(fill="x", padx=12, pady=(6, 3), ipady=4)
-        tk.Button(left, text="7. ANIMATE (Анимировать)", command=self.gen_anim, bg="#7c3aed", fg="white", relief="flat", font=("Arial", 9, "bold")).pack(fill="x", padx=12, pady=(0, 3), ipady=4)
-        tk.Button(left, text="8. SAVE (Сохранить)", command=self.save_res, bg="#10b981", fg="white", relief="flat", font=("Arial", 9, "bold")).pack(fill="x", padx=12, pady=(0, 3), ipady=4)
-        tk.Button(left, text="⚡ RANDOM (Случайный вариант)", command=self.rnd_gen, bg="#dc2626", fg="white", relief="flat", font=("Arial", 8, "bold")).pack(fill="x", padx=12, pady=(0, 2), ipady=2)
-        self.status = tk.Label(left, text="Готов к работе.", bg="#20232a", fg="#9ca3af", font=("Arial", 8)); self.status.pack(anchor="w", padx=12)
-        drop = tk.Frame(left, bg="#161920", highlightbackground="#334155", highlightthickness=1); drop.pack(fill="both", expand=True, padx=12, pady=(2, 8))
-        tk.Button(drop, text="+ КИНЬ КАРТИНКУ (JPG/PNG/PSD/WEBP...)", command=self._load_user_img, bg="#0f766e", fg="white", relief="flat", font=("Arial", 8, "bold")).pack(fill="x", padx=8, pady=(5, 2), ipady=2)
-        self.keep_var = tk.BooleanVar(value=False); tk.Checkbutton(drop, text="Исходное положение (иначе — рандом)", variable=self.keep_var, command=self._toggle_keep, bg="#161920", fg="#cbd5e1", selectcolor="#0f172a", activebackground="#161920", font=("Arial", 8)).pack(anchor="w", padx=8)
-        self.canvas = tk.Canvas(right, bg="#111317", highlightthickness=0); self.canvas.pack(fill="both", expand=True, padx=14, pady=14); self.root.after(150, lambda: self._render_static(False))
+        main = tk.Frame(self.root, bg=BG)
+        main.pack(fill="both", expand=True, padx=12, pady=10)
 
-    def _pick_col(self, i):
-        c = colorchooser.askcolor(initialcolor=_hex(self.colors[i]))[0]
-        if c: rgb = tuple(map(int, c)); self.colors[i] = rgb; self.col_btns[i].configure(bg=_hex(rgb)); self.gen_anim() if self.mode_var.get() == "anim" else self._render_static(False)
+        left = tk.Frame(main, bg=PANEL, width=410)
+        left.pack(side="left", fill="y", padx=(0, 12))
+        left.pack_propagate(False)
+
+        right = tk.Frame(main, bg=PANEL)
+        right.pack(side="right", fill="both", expand=True)
+
+        tk.Label(
+            left,
+            text="OVERLAY MACHINE",
+            bg=PANEL,
+            fg="#ef4444",
+            font=("Arial", 15, "bold")
+        ).pack(anchor="w", padx=12, pady=(9, 5))
+
+        tk.Label(
+            left,
+            text="1. КАТЕГОРИИ — выбери один или несколько слотов",
+            bg=PANEL,
+            fg=TEXT,
+            font=("Arial", 9, "bold")
+        ).pack(anchor="w", padx=12, pady=(3, 5))
+
+        categories = tk.Frame(left, bg=PANEL)
+        categories.pack(fill="x", padx=12)
+
+        self.cat_lists = []
+
+        for column in range(2):
+            lb = tk.Listbox(
+                categories,
+                selectmode=tk.EXTENDED,
+                height=10,
+                bg=FIELD,
+                fg=TEXT,
+                selectbackground="#2563eb",
+                selectforeground="white",
+                relief="flat",
+                borderwidth=0,
+                font=("Arial", 8),
+                exportselection=False,
+                activestyle="none"
+            )
+            lb.pack(
+                side="left",
+                fill="both",
+                expand=True,
+                padx=(0, 4) if column == 0 else (4, 0)
+            )
+
+            start = column * 10
+            end = min(start + 10, len(CATEGORIES))
+
+            for category in CATEGORIES[start:end]:
+                lb.insert(tk.END, category)
+
+            lb.bind(
+                "<ButtonRelease-1>",
+                lambda event, side=column: self._category_click(
+                    event, side
+                ),
+                add="+"
+            )
+            self.cat_lists.append(lb)
+
+        if self.cat_lists[0].size():
+            self.cat_lists[0].selection_set(0)
+
+        tk.Label(
+            left,
+            text="2. ЦВЕТА ЭЛЕМЕНТОВ И ФОН MP4",
+            bg=PANEL,
+            fg=TEXT,
+            font=("Arial", 9, "bold")
+        ).pack(anchor="w", padx=12, pady=(9, 4))
+
+        color_row = tk.Frame(left, bg=PANEL)
+        color_row.pack(fill="x", padx=10)
+
+        self.col_btns = []
+
+        for i in range(3):
+            btn = tk.Button(
+                color_row,
+                text=f"Цвет {i + 1}",
+                command=lambda idx=i: self._pick_col(idx),
+                bg=_hex(self.colors[i]),
+                fg="black" if sum(self.colors[i]) > 380 else "white",
+                relief="flat",
+                font=("Arial", 8, "bold")
+            )
+            btn.pack(
+                side="left",
+                fill="x",
+                expand=True,
+                padx=2,
+                ipady=5
+            )
+            self.col_btns.append(btn)
+
+        self.bg_btn = tk.Button(
+            color_row,
+            text="Фон MP4",
+            command=self._pick_bg,
+            bg=_hex(self.bg_color),
+            fg="white",
+            relief="flat",
+            font=("Arial", 8, "bold")
+        )
+        self.bg_btn.pack(
+            side="left",
+            fill="x",
+            expand=True,
+            padx=2,
+            ipady=5
+        )
+
+        tk.Label(
+            left,
+            text="3. ФОРМАТ КАДРА",
+            bg=PANEL,
+            fg=TEXT,
+            font=("Arial", 9, "bold")
+        ).pack(anchor="w", padx=12, pady=(9, 3))
+
+        self.ratio_var = tk.StringVar(
+            value="9:16 — Shorts (1080×1920)"
+        )
+        ttk.Combobox(
+            left,
+            textvariable=self.ratio_var,
+            values=list(self.ratios.keys()),
+            state="readonly"
+        ).pack(fill="x", padx=12)
+
+        tk.Label(
+            left,
+            text="4. РЕЖИМ",
+            bg=PANEL,
+            fg=TEXT,
+            font=("Arial", 9, "bold")
+        ).pack(anchor="w", padx=12, pady=(8, 2))
+
+        self.mode_var = tk.StringVar(value="static")
+
+        mode_row = tk.Frame(left, bg=PANEL)
+        mode_row.pack(fill="x", padx=12)
+
+        tk.Radiobutton(
+            mode_row,
+            text="Статичный PNG",
+            variable=self.mode_var,
+            value="static",
+            bg=PANEL,
+            fg=TEXT,
+            selectcolor=FIELD,
+            activebackground=PANEL,
+            font=("Arial", 8)
+        ).pack(side="left")
+
+        tk.Radiobutton(
+            mode_row,
+            text="Анимация",
+            variable=self.mode_var,
+            value="anim",
+            bg=PANEL,
+            fg=TEXT,
+            selectcolor=FIELD,
+            activebackground=PANEL,
+            font=("Arial", 8)
+        ).pack(side="left", padx=(12, 0))
+
+        tk.Label(
+            left,
+            text="5. ДЛИТЕЛЬНОСТЬ АНИМАЦИИ",
+            bg=PANEL,
+            fg=TEXT,
+            font=("Arial", 9, "bold")
+        ).pack(anchor="w", padx=12, pady=(7, 2))
+
+        self.dur_var = tk.StringVar(value="3")
+        ttk.Combobox(
+            left,
+            textvariable=self.dur_var,
+            values=["3", "5", "10", "15"],
+            state="readonly"
+        ).pack(fill="x", padx=12)
+
+        self._action_button(
+            left,
+            "GENERATE — НОВАЯ КОМПОЗИЦИЯ",
+            self.generate,
+            "#2563eb"
+        )
+        self._action_button(
+            left,
+            "ANIMATE — ОЖИВИТЬ ЭТУ КОМПОЗИЦИЮ",
+            self.gen_anim,
+            "#7c3aed"
+        )
+        self._action_button(
+            left,
+            "SAVE — СОХРАНИТЬ",
+            self.save_res,
+            "#059669"
+        )
+        self._action_button(
+            left,
+            "RANDOM — СЛУЧАЙНЫЙ МИКС",
+            self.rnd_gen,
+            "#dc2626"
+        )
+
+        self.status = tk.Label(
+            left,
+            text="Готов к работе.",
+            bg=PANEL,
+            fg=MUTED,
+            font=("Arial", 8),
+            anchor="w"
+        )
+        self.status.pack(fill="x", padx=12, pady=(5, 3))
+
+        drop = tk.Frame(
+            left,
+            bg="#161920",
+            highlightbackground="#334155",
+            highlightthickness=1
+        )
+        drop.pack(fill="both", expand=True, padx=12, pady=(4, 10))
+
+        tk.Label(
+            drop,
+            text="6. ТВОЯ КАРТИНКА",
+            bg="#161920",
+            fg=TEXT,
+            font=("Arial", 9, "bold")
+        ).pack(anchor="w", padx=9, pady=(7, 2))
+
+        tk.Button(
+            drop,
+            text="ОТКРЫТЬ JPG / PNG / WEBP / PSD",
+            command=self._load_user_img,
+            bg="#0f766e",
+            fg="white",
+            relief="flat",
+            font=("Arial", 8, "bold")
+        ).pack(fill="x", padx=8, pady=4, ipady=4)
+
+        self.keep_var = tk.BooleanVar(value=False)
+
+        tk.Checkbutton(
+            drop,
+            text="Исходное положение (иначе — рандом)",
+            variable=self.keep_var,
+            command=self._toggle_keep,
+            bg="#161920",
+            fg="#cbd5e1",
+            selectcolor="#0f172a",
+            activebackground="#161920",
+            font=("Arial", 8)
+        ).pack(anchor="w", padx=8)
+
+        self.image_label = tk.Label(
+            drop,
+            text="Файл не выбран",
+            bg="#161920",
+            fg=MUTED,
+            font=("Arial", 8)
+        )
+        self.image_label.pack(anchor="w", padx=9, pady=4)
+
+        self.canvas = tk.Canvas(
+            right,
+            bg="#111317",
+            highlightthickness=0
+        )
+        self.canvas.pack(
+            fill="both",
+            expand=True,
+            padx=12,
+            pady=12
+        )
+
+    def _action_button(self, parent, label, command, color):
+        tk.Button(
+            parent,
+            text=label,
+            command=command,
+            bg=color,
+            fg="white",
+            activebackground=color,
+            activeforeground="white",
+            relief="flat",
+            font=("Arial", 8, "bold")
+        ).pack(fill="x", padx=12, pady=(5, 0), ipady=5)
+
+    def _category_click(self, event, side):
+        # Обычный клик переключает выбор на текущую колонку.
+        # Ctrl позволяет набирать категории из обеих колонок.
+        if not (event.state & 0x0004):
+            other = 1 - side
+            self.cat_lists[other].selection_clear(0, tk.END)
+
+    def _selected_categories(self):
+        selected = []
+
+        for column, lb in enumerate(self.cat_lists):
+            offset = column * 10
+            for index in lb.curselection():
+                absolute = offset + index
+                if absolute < len(CATEGORIES):
+                    selected.append(absolute)
+
+        return sorted(set(selected))
+
+    def _get_params(self):
+        selected = self._selected_categories()
+
+        if not selected:
+            selected = [0]
+
+        w, h = self.ratios.get(
+            self.ratio_var.get(),
+            (1080, 1920)
+        )
+
+        try:
+            duration = int(self.dur_var.get())
+        except ValueError:
+            duration = 3
+
+        return w, h, selected, duration
+
+    def _pick_col(self, index):
+        chosen = colorchooser.askcolor(
+            initialcolor=_hex(self.colors[index]),
+            title=f"Цвет {index + 1}"
+        )[0]
+
+        if chosen:
+            rgb = tuple(int(v) for v in chosen)
+            self.colors[index] = rgb
+
+            self.col_btns[index].configure(
+                bg=_hex(rgb),
+                fg="black" if sum(rgb) > 380 else "white"
+            )
+
+            self._refresh_current()
 
     def _pick_bg(self):
-        c = colorchooser.askcolor(initialcolor=_hex(self.bg_color))[0]
-        if c: rgb = tuple(map(int, c)); self.bg_color = rgb; self.bg_btn.configure(bg=_hex(rgb), fg="black" if sum(rgb) > 380 else "white")
+        chosen = colorchooser.askcolor(
+            initialcolor=_hex(self.bg_color),
+            title="Цвет фона MP4"
+        )[0]
+
+        if chosen:
+            self.bg_color = tuple(int(v) for v in chosen)
+            self.bg_btn.configure(
+                bg=_hex(self.bg_color),
+                fg="black" if sum(self.bg_color) > 380 else "white"
+            )
+
+    def _refresh_current(self):
+        # Цвета обновляются без смены seed и композиции.
+        if self.mode_var.get() == "anim":
+            self.gen_anim()
+        else:
+            self._render_static(False)
 
     def _toggle_keep(self):
         img_overlay.KEEP_ORIGINAL_POS = self.keep_var.get()
-        if self.user_path: img_overlay.set_user_image(self.user_path); self._render_static(False)
+
+        if self.user_path:
+            try:
+                img_overlay.set_user_image(self.user_path)
+                self._refresh_current()
+            except Exception as exc:
+                messagebox.showerror(
+                    "Ошибка изображения",
+                    str(exc)
+                )
 
     def _load_user_img(self, path=None):
-        if not path: path = filedialog.askopenfilename(filetypes=IMG_TYPES)
-        if not path: return
-        self.user_path = path; img_overlay.KEEP_ORIGINAL_POS = self.keep_var.get(); img_overlay.set_user_image(path); self.cat_list.selection_clear(0, tk.END); self.cat_list.selection_set(len(CATEGORIES) - 1); self._render_static(True)
+        if not path:
+            path = filedialog.askopenfilename(
+                filetypes=IMG_TYPES
+            )
+
+        if not path:
+            return
+
+        try:
+            img_overlay.KEEP_ORIGINAL_POS = self.keep_var.get()
+            img_overlay.set_user_image(path)
+
+            self.user_path = path
+            self.image_label.configure(
+                text="Загружено: " + path.split("/")[-1].split("\\")[-1]
+            )
+
+            self._clear_categories()
+            image_category = min(19, len(CATEGORIES) - 1)
+            self._select_category(image_category)
+
+            self._render_static(True)
+            self.status.configure(text="Картинка загружена.")
+        except Exception as exc:
+            messagebox.showerror(
+                "Не удалось загрузить изображение",
+                str(exc)
+            )
+
+    def _clear_categories(self):
+        for lb in self.cat_lists:
+            lb.selection_clear(0, tk.END)
+
+    def _select_category(self, category):
+        column = category // 10
+        local_index = category % 10
+
+        if column < len(self.cat_lists):
+            self.cat_lists[column].selection_set(local_index)
+
+    def generate(self):
+        self._render_static(True)
 
     def rnd_gen(self):
-        self.cat_list.selection_clear(0, tk.END)
-        for idx in random.sample(range(len(CATEGORIES) - 2), random.randint(1, 3)): self.cat_list.selection_set(idx)
-        for i in range(3): rgb = (random.randint(25, 255), random.randint(25, 255), random.randint(25, 255)); self.colors[i] = rgb; self.col_btns[i].configure(bg=_hex(rgb))
-        self.seed = random.randint(1, 999999); self.gen_anim() if self.mode_var.get() == "anim" else self._render_static(False)
+        self._clear_categories()
 
-    def _get_params(self):
-        sel = list(self.cat_list.curselection()); return (*self.ratios.get(self.ratio_var.get(), (1080, 1920)), sel if sel else list((0,)), int(self.dur_var.get()))
+        available = list(range(min(19, len(CATEGORIES))))
+        count = random.randint(1, 3)
+
+        for category in random.sample(available, count):
+            self._select_category(category)
+
+        for i in range(3):
+            rgb = (
+                random.randint(25, 255),
+                random.randint(25, 255),
+                random.randint(25, 255)
+            )
+            self.colors[i] = rgb
+            self.col_btns[i].configure(
+                bg=_hex(rgb),
+                fg="black" if sum(rgb) > 380 else "white"
+            )
+
+        self.seed = random.randint(1, 999999)
+
+        if self.mode_var.get() == "anim":
+            self.gen_anim()
+        else:
+            self._render_static(False)
 
     def _render_static(self, new_seed=True):
-        if new_seed: self.seed = random.randint(1, 999999)
-        self.anim_run = False; self.mode_var.set("static"); w, h, cats, _ = self._get_params(); self.frames = []; self.image = compose_frame(w, h, cats, self.seed, self.colors, 0.5, False); self._show_img(self.image)
+        if new_seed:
+            self.seed = random.randint(1, 999999)
+
+        self.anim_run = False
+        self.mode_var.set("static")
+
+        w, h, categories, _ = self._get_params()
+
+        try:
+            self.frames = []
+            self.image = compose_frame(
+                w,
+                h,
+                categories,
+                self.seed,
+                self.colors,
+                0.5,
+                False
+            )
+            self._show_img(self.image)
+            self.status.configure(
+                text=f"Готово. Seed: {self.seed}"
+            )
+        except Exception as exc:
+            self.status.configure(text="Ошибка генерации.")
+            messagebox.showerror(
+                "Ошибка генерации",
+                str(exc)
+            )
 
     def gen_anim(self):
-        if self.busy: return
-        self.busy, self.anim_run = True, False; self.mode_var.set("anim"); self.status.configure(text="Быстрое превью анимации..."); w, h, cats, dur = self._get_params()
-        def w_fn():
-            fr = render_animation_frames(w // 2, h // 2, cats, self.seed, self.colors, dur); self.frames, self.image, self.busy, self.anim_idx, self.anim_run = fr, None, False, 0, True
-            self.root.after(0, lambda: self.status.configure(text=f"Анимация готова ({dur} сек).")); self.root.after(0, self._tick)
-        threading.Thread(target=w_fn, daemon=True).start()
+        if self.busy:
+            return
+
+        self.anim_run = False
+        self.mode_var.set("anim")
+        self.busy = True
+        self.status.configure(text="Создаю превью анимации...")
+
+        w, h, categories, duration = self._get_params()
+
+        def worker():
+            try:
+                frames = render_animation_frames(
+                    max(1, w // 2),
+                    max(1, h // 2),
+                    categories,
+                    self.seed,
+                    list(self.colors),
+                    duration
+                )
+
+                def finish():
+                    self.frames = frames
+                    self.image = None
+                    self.anim_idx = 0
+                    self.busy = False
+                    self.anim_run = True
+                    self.status.configure(
+                        text=f"Анимация готова: {duration} сек."
+                    )
+                    self._tick()
+
+                self.root.after(0, finish)
+
+            except Exception as exc:
+                def fail(error=str(exc)):
+                    self.busy = False
+                    self.anim_run = False
+                    self.status.configure(text="Ошибка анимации.")
+                    messagebox.showerror(
+                        "Ошибка анимации",
+                        error
+                    )
+
+                self.root.after(0, fail)
+
+        threading.Thread(
+            target=worker,
+            daemon=True
+        ).start()
 
     def _tick(self):
-        if not self.anim_run or not self.frames: return
-        self._show_img(self.frames[self.anim_idx]); self.anim_idx = (self.anim_idx + 1) % len(self.frames); self.root.after(42, self._tick)
+        if not self.anim_run or not self.frames:
+            return
 
-    def _show_img(self, pil_im):
-        cw, ch = max(240, self.canvas.winfo_width()), max(240, self.canvas.winfo_height()); self.photo = ImageTk.PhotoImage(make_preview_image(pil_im, cw, ch)); self.canvas.delete("all"); self.canvas.create_image(cw // 2, ch // 2, image=self.photo, anchor="center")
+        try:
+            self._show_img(self.frames[self.anim_idx])
+            self.anim_idx = (self.anim_idx + 1) % len(self.frames)
+            self.root.after(42, self._tick)
+        except Exception as exc:
+            self.anim_run = False
+            self.status.configure(text="Ошибка воспроизведения.")
+            messagebox.showerror(
+                "Ошибка превью",
+                str(exc)
+            )
+
+    def _show_img(self, pil_image):
+        self.root.update_idletasks()
+
+        cw = max(240, self.canvas.winfo_width())
+        ch = max(240, self.canvas.winfo_height())
+
+        preview = make_preview_image(
+            pil_image,
+            cw,
+            ch
+        )
+
+        self.photo = ImageTk.PhotoImage(preview)
+
+        self.canvas.delete("all")
+        self.canvas.create_image(
+            cw // 2,
+            ch // 2,
+            image=self.photo,
+            anchor="center"
+        )
 
     def save_res(self):
-        w, h, cats, dur = self._get_params()
-        if self.mode_var.get() == "anim":
-            p = filedialog.asksaveasfilename(defaultextension=".mov", filetypes=[("MOV", "*.mov"), ("MP4", "*.mp4"), ("PNG", "*.png_seq")])
-            if p: self.status.configure(text="Рендер HD..."); run_export_thread(self, w, h, cats, dur, p)
-        elif self.image is not None:
-            p = filedialog.asksaveasfilename(defaultextension=".png", filetypes=[("PNG", "*.png")])
-            if p: self.image.save(p, "PNG"); self.status.configure(text="PNG saved!")
+        w, h, categories, duration = self._get_params()
 
-OverlayMachine(tk.Tk()).root.mainloop()
+        if self.mode_var.get() == "anim":
+            path = filedialog.asksaveasfilename(
+                defaultextension=".mov",
+                filetypes=[
+                    ("MOV — ProRes 4444 alpha", "*.mov"),
+                    ("WebM — VP9 alpha", "*.webm"),
+                    ("MP4", "*.mp4"),
+                    ("PNG Sequence", "*.png_seq"),
+                ]
+            )
+
+            if not path:
+                return
+
+            self.status.configure(text="Подготовка HD-экспорта...")
+
+            try:
+                run_export_thread(
+                    self,
+                    w,
+                    h,
+                    categories,
+                    duration,
+                    path
+                )
+            except Exception as exc:
+                messagebox.showerror(
+                    "Ошибка экспорта",
+                    str(exc)
+                )
+
+        elif self.image is not None:
+            path = filedialog.asksaveasfilename(
+                defaultextension=".png",
+                filetypes=[("PNG", "*.png")]
+            )
+
+            if not path:
+                return
+
+            try:
+                self.image.save(path, "PNG")
+                self.status.configure(
+                    text="PNG сохранён."
+                )
+            except Exception as exc:
+                messagebox.showerror(
+                    "Ошибка сохранения",
+                    str(exc)
+                )
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = OverlayMachine(root)
+    root.mainloop()
