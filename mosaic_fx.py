@@ -2,16 +2,21 @@
 import math
 import random
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import (
+    Image,
+    ImageDraw,
+    ImageFilter,
+    ImageChops,
+)
 
 
 MOSAIC_STYLES = [
-    "Квадратная плитка",
+    "Керамическая плитка",
     "Стеклянная мозаика",
-    "Шестиугольные соты",
-    "Пазлы",
-    "Рваные цветные фрагменты",
-    "Крупная геометрическая мозаика",
+    "Шестиугольная мозаика",
+    "Каменные фрагменты",
+    "Мозаика-пазл",
+    "Геометрические осколки",
 ]
 
 
@@ -29,9 +34,9 @@ def _palette(colors):
 
     if not result:
         result = [
-            (239, 68, 68),
-            (59, 130, 246),
-            (16, 185, 129)
+            (210, 75, 55),
+            (55, 135, 185),
+            (210, 175, 85),
         ]
 
     while len(result) < 3:
@@ -40,211 +45,481 @@ def _palette(colors):
     return result[:3]
 
 
-def _mix(a, b, t):
+def _mix(a, b, amount):
     return tuple(
-        int(a[i] * (1 - t) + b[i] * t)
+        max(0, min(255, int(
+            a[i] * (1 - amount) + b[i] * amount
+        )))
         for i in range(3)
     )
 
 
-def _hex_points(cx, cy, radius, rotation=0):
-    points = []
-
-    for i in range(6):
-        angle = math.radians(60 * i + 30 + rotation)
-
-        points.append((
-            int(cx + math.cos(angle) * radius),
-            int(cy + math.sin(angle) * radius)
-        ))
-
-    return points
+def _shade(color, factor):
+    return tuple(
+        max(0, min(255, int(v * factor)))
+        for v in color
+    )
 
 
-def _draw_tile(draw, x, y, size, color, rng):
-    pad = max(2, size // 35)
+def _make_polygon_mask(size, points):
+    mask = Image.new("L", size, 0)
+    ImageDraw.Draw(mask).polygon(points, fill=255)
+    return mask
 
-    shadow = (12, 14, 18, 180)
+
+def _make_puzzle_mask(size, rng):
+    width, height = size
+    mask = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(mask)
+
+    # Основная форма детали.
+    margin = max(3, min(width, height) // 12)
+
+    x0 = margin
+    y0 = margin
+    x1 = width - margin
+    y1 = height - margin
 
     draw.rectangle(
-        (x + pad + 4, y + pad + 5,
-         x + size - pad + 4, y + size - pad + 5),
-        fill=shadow
+        (x0, y0, x1, y1),
+        fill=255
     )
 
-    draw.rectangle(
-        (x + pad, y + pad,
-         x + size - pad, y + size - pad),
-        fill=(*color, 245),
-        outline=(25, 28, 34, 230),
-        width=max(1, size // 55)
-    )
+    tab = max(5, min(width, height) // 5)
 
-    highlight = _mix(color, (255, 255, 255), 0.48)
-
-    draw.line(
-        (x + pad + 2, y + pad + 2,
-         x + size - pad - 2, y + pad + 2),
-        fill=(*highlight, 210),
-        width=max(1, size // 45)
-    )
-
-    if rng.random() < 0.45:
-        draw.line(
-            (x + size // 3, y + pad + 4,
-             x + size // 2, y + size - pad - 4),
-            fill=(*highlight, 80),
-            width=max(1, size // 70)
-        )
-
-
-def _draw_glass(draw, x, y, size, color, rng):
-    points = [
-        (x + rng.randint(0, size // 4), y),
-        (x + size, y + rng.randint(0, size // 3)),
-        (x + rng.randint(size // 2, size), y + size),
-        (x, y + rng.randint(size // 2, size))
+    # У каждой стороны случайно появляется
+    # выступ, выемка или ровный край.
+    sides = [
+        "top",
+        "right",
+        "bottom",
+        "left",
     ]
 
-    draw.polygon(
-        points,
-        fill=(*color, 220),
-        outline=(230, 240, 255, 210)
-    )
+    rng.shuffle(sides)
 
-    cx = sum(p[0] for p in points) // len(points)
-    cy = sum(p[1] for p in points) // len(points)
+    for side in sides:
+        mode = rng.choice([
+            "tab",
+            "hole",
+            "flat",
+        ])
 
-    draw.line(
-        (points[0], (cx, cy), points[2]),
-        fill=(255, 255, 255, 160),
-        width=max(1, size // 35)
-    )
+        if mode == "flat":
+            continue
 
-    draw.line(
-        (points[1], (cx, cy), points[3]),
-        fill=(20, 25, 35, 100),
-        width=max(1, size // 45)
-    )
+        if side in ("top", "bottom"):
+            cx = rng.randint(
+                x0 + tab,
+                max(x0 + tab, x1 - tab)
+            )
+            cy = y0 if side == "top" else y1
 
+        else:
+            cx = x1 if side == "right" else x0
+            cy = rng.randint(
+                y0 + tab,
+                max(y0 + tab, y1 - tab)
+            )
 
-def _draw_hex(draw, x, y, size, color, rng):
-    radius = size // 2
-    cx = x + radius
-    cy = y + radius
-
-    points = _hex_points(cx, cy, radius - 3)
-
-    draw.polygon(
-        [(px + 4, py + 5) for px, py in points],
-        fill=(10, 12, 16, 150)
-    )
-
-    draw.polygon(
-        points,
-        fill=(*color, 245),
-        outline=(25, 28, 34, 230)
-    )
-
-    highlight = _mix(color, (255, 255, 255), 0.55)
-
-    draw.line(
-        [points[0], points[1], points[2]],
-        fill=(*highlight, 210),
-        width=max(1, size // 35)
-    )
-
-
-def _draw_puzzle(draw, x, y, size, color, rng):
-    pad = max(2, size // 30)
-    tab = max(5, size // 5)
-
-    draw.rectangle(
-        (x + pad + 3, y + pad + 4,
-         x + size - pad + 3, y + size - pad + 4),
-        fill=(10, 12, 16, 150)
-    )
-
-    draw.rectangle(
-        (x + pad, y + pad,
-         x + size - pad, y + size - pad),
-        fill=(*color, 245),
-        outline=(25, 28, 34, 230),
-        width=max(1, size // 50)
-    )
-
-    if rng.random() > 0.45:
-        cx = x + size // 2
-
-        draw.ellipse(
-            (cx - tab // 2, y - tab // 2,
-             cx + tab // 2, y + tab),
-            fill=(*color, 245),
-            outline=(25, 28, 34, 220),
-            width=max(1, size // 55)
+        box = (
+            cx - tab // 2,
+            cy - tab // 2,
+            cx + tab // 2,
+            cy + tab // 2,
         )
 
-    if rng.random() > 0.45:
-        cy = y + size // 2
+        if mode == "tab":
+            draw.ellipse(box, fill=255)
 
-        draw.ellipse(
-            (x + size - tab, cy - tab // 2,
-             x + size + tab // 2, cy + tab // 2),
-            fill=(*color, 245),
-            outline=(25, 28, 34, 220),
-            width=max(1, size // 55)
-        )
+        elif mode == "hole":
+            draw.ellipse(box, fill=0)
+
+    return mask
 
 
-def _draw_fragment(draw, x, y, size, color, rng):
+def _make_hex_mask(size, rng):
+    width, height = size
+    radius = min(width, height) * 0.46
+
+    cx = width / 2
+    cy = height / 2
+
     points = []
 
-    for i in range(rng.randint(5, 8)):
-        angle = math.tau * i / 7
-        radius = size * rng.uniform(0.25, 0.65)
+    rotation = rng.uniform(-12, 12)
+
+    for i in range(6):
+        angle = math.radians(i * 60 + 30 + rotation)
+        r = radius * rng.uniform(0.94, 1.04)
 
         points.append((
-            int(x + size / 2 + math.cos(angle) * radius),
-            int(y + size / 2 + math.sin(angle) * radius)
+            int(cx + math.cos(angle) * r),
+            int(cy + math.sin(angle) * r),
         ))
 
-    draw.polygon(
-        [(px + 4, py + 5) for px, py in points],
-        fill=(8, 10, 14, 150)
-    )
-
-    draw.polygon(
-        points,
-        fill=(*color, 240),
-        outline=(255, 255, 255, 180)
-    )
-
-    if len(points) >= 3:
-        draw.line(
-            (points[0], points[2]),
-            fill=(255, 255, 255, 130),
-            width=max(1, size // 40)
-        )
+    return _make_polygon_mask(size, points)
 
 
-def _draw_piece(draw, style, x, y, size, color, rng):
-    if style == 0:
-        _draw_tile(draw, x, y, size, color, rng)
+def _make_shard_mask(size, rng):
+    width, height = size
 
-    elif style == 1:
-        _draw_glass(draw, x, y, size, color, rng)
+    cx = width / 2
+    cy = height / 2
 
-    elif style == 2:
-        _draw_hex(draw, x, y, size, color, rng)
+    count = rng.randint(4, 8)
+    rotation = rng.random() * math.tau
 
-    elif style == 3:
-        _draw_puzzle(draw, x, y, size, color, rng)
+    points = []
 
-    elif style == 4:
-        _draw_fragment(draw, x, y, size, color, rng)
+    for i in range(count):
+        angle = rotation + math.tau * i / count
+        radius = rng.uniform(0.55, 0.98)
+
+        points.append((
+            int(cx + math.cos(angle) * width * 0.46 * radius),
+            int(cy + math.sin(angle) * height * 0.46 * radius),
+        ))
+
+    return _make_polygon_mask(size, points)
+
+
+def _make_tile_mask(size, rng, kind):
+    if kind == "puzzle":
+        return _make_puzzle_mask(size, rng)
+
+    if kind == "hex":
+        return _make_hex_mask(size, rng)
+
+    if kind == "shard":
+        return _make_shard_mask(size, rng)
+
+    width, height = size
+    mask = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(mask)
+
+    margin = max(2, min(width, height) // 18)
+
+    if kind == "glass":
+        points = []
+
+        for i in range(5):
+            angle = math.tau * i / 5 + rng.uniform(-0.2, 0.2)
+            radius = rng.uniform(0.36, 0.49)
+
+            points.append((
+                int(width / 2 + math.cos(angle) * width * radius),
+                int(height / 2 + math.sin(angle) * height * radius),
+            ))
+
+        draw.polygon(points, fill=255)
+
+    elif kind == "stone":
+        points = []
+
+        for i in range(rng.randint(6, 9)):
+            angle = math.tau * i / 8
+            radius = rng.uniform(0.37, 0.49)
+
+            points.append((
+                int(width / 2 + math.cos(angle) * width * radius),
+                int(height / 2 + math.sin(angle) * height * radius),
+            ))
+
+        draw.polygon(points, fill=255)
 
     else:
-        _draw_tile(draw, x, y, size, color, rng)
+        # Плитка с неровными краями.
+        x0 = margin
+        y0 = margin
+        x1 = width - margin
+        y1 = height - margin
+
+        points = [
+            (x0 + rng.randint(0, margin), y0),
+            (x1 - rng.randint(0, margin), y0 + rng.randint(-2, 2)),
+            (x1, y0 + rng.randint(0, margin)),
+            (x1 + rng.randint(-2, 2), y1 - rng.randint(0, margin)),
+            (x1 - rng.randint(0, margin), y1),
+            (x0 + rng.randint(0, margin), y1 + rng.randint(-2, 2)),
+            (x0, y1 - rng.randint(0, margin)),
+            (x0 + rng.randint(-2, 2), y0 + rng.randint(0, margin)),
+        ]
+
+        draw.polygon(points, fill=255)
+
+    return mask
+
+
+def _make_surface(size, color, rng, kind):
+    width, height = size
+
+    base = _shade(color, rng.uniform(0.83, 1.12))
+    light = _mix(base, (255, 255, 255), 0.42)
+    dark = _shade(base, 0.42)
+
+    surface = Image.new(
+        "RGBA",
+        size,
+        (*base, 255)
+    )
+
+    draw = ImageDraw.Draw(surface, "RGBA")
+
+    # Неоднородная фактура материала.
+    for _ in range(max(12, width * height // 420)):
+        x = rng.randrange(width)
+        y = rng.randrange(height)
+
+        radius = rng.choice([1, 1, 2, 3])
+        shade = light if rng.random() > 0.5 else dark
+
+        draw.ellipse(
+            (
+                x - radius,
+                y - radius,
+                x + radius,
+                y + radius,
+            ),
+            fill=(*shade, rng.randint(15, 75))
+        )
+
+    # Прожилки и царапины.
+    for _ in range(rng.randint(2, 7)):
+        x = rng.randint(0, width - 1)
+        y = rng.randint(0, height - 1)
+
+        draw.line(
+            (
+                x,
+                y,
+                x + rng.randint(-width // 3, width // 3),
+                y + rng.randint(-height // 3, height // 3),
+            ),
+            fill=(*light, rng.randint(30, 110)),
+            width=rng.choice([1, 1, 2])
+        )
+
+    if kind in ("glass", "glossy"):
+        # Стеклянные отражения.
+        draw.line(
+            (
+                width * 0.2,
+                height * 0.18,
+                width * 0.75,
+                height * 0.72,
+            ),
+            fill=(255, 255, 255, 155),
+            width=max(2, width // 18)
+        )
+
+        draw.line(
+            (
+                width * 0.28,
+                height * 0.12,
+                width * 0.82,
+                height * 0.65,
+            ),
+            fill=(255, 255, 255, 75),
+            width=max(1, width // 35)
+        )
+
+    if kind in ("stone", "shard"):
+        # Минеральные точки и трещины.
+        for _ in range(rng.randint(5, 14)):
+            x = rng.randint(0, width - 1)
+            y = rng.randint(0, height - 1)
+
+            draw.ellipse(
+                (x, y, x + 2, y + 2),
+                fill=(*dark, rng.randint(40, 130))
+            )
+
+    if kind == "puzzle":
+        # Плотная поверхность пазла.
+        draw.line(
+            (
+                width * 0.15,
+                height * 0.25,
+                width * 0.8,
+                height * 0.25,
+            ),
+            fill=(*light, 90),
+            width=1
+        )
+
+    return surface
+
+
+def _make_outline(mask, color, width=3):
+    expanded = mask.filter(
+        ImageFilter.MaxFilter(width * 2 + 1)
+    )
+
+    outline = ImageChops.subtract(expanded, mask)
+
+    layer = Image.new(
+        "RGBA",
+        mask.size,
+        (*color, 0)
+    )
+
+    layer.putalpha(outline)
+
+    return layer
+
+
+def _render_piece(
+    canvas,
+    x,
+    y,
+    size,
+    kind,
+    color,
+    outline_only,
+    rng
+):
+    width, height = size
+
+    if width < 8 or height < 8:
+        return
+
+    local_rng = rng
+
+    mask = _make_tile_mask(
+        size,
+        local_rng,
+        kind
+    )
+
+    if mask.getbbox() is None:
+        return
+
+    # Тень под отдельной деталью.
+    shadow_mask = Image.new("L", size, 0)
+    shadow_mask.paste(mask, (4, 6))
+
+    shadow_mask = shadow_mask.filter(
+        ImageFilter.GaussianBlur(5)
+    )
+
+    shadow = Image.new(
+        "RGBA",
+        size,
+        (0, 0, 0, 0)
+    )
+    shadow.putalpha(shadow_mask.point(
+        lambda value: int(value * 0.55)
+    ))
+
+    canvas.alpha_composite(
+        shadow,
+        (int(x), int(y))
+    )
+
+    dark = _shade(color, 0.36)
+    light = _mix(color, (255, 255, 255), 0.65)
+
+    if outline_only:
+        # Контурная деталь без цветной заливки.
+        line_width = max(2, min(width, height) // 22)
+
+        outline = _make_outline(
+            mask,
+            light,
+            line_width
+        )
+
+        canvas.alpha_composite(
+            outline,
+            (int(x), int(y))
+        )
+
+        # Внутренний тонкий контур.
+        inner = mask.filter(
+            ImageFilter.MinFilter(3)
+        )
+
+        inner_outline = ImageChops.subtract(
+            mask,
+            inner
+        )
+
+        inner_layer = Image.new(
+            "RGBA",
+            size,
+            (*dark, 0)
+        )
+        inner_layer.putalpha(
+            inner_outline.point(lambda v: int(v * 0.8))
+        )
+
+        canvas.alpha_composite(
+            inner_layer,
+            (int(x), int(y))
+        )
+
+    else:
+        surface_kind = kind
+
+        if kind == "tile":
+            surface_kind = "stone"
+
+        if kind == "puzzle":
+            surface_kind = "puzzle"
+
+        if kind == "glass":
+            surface_kind = "glass"
+
+        surface = _make_surface(
+            size,
+            color,
+            local_rng,
+            surface_kind
+        )
+
+        surface.putalpha(mask)
+
+        canvas.alpha_composite(
+            surface,
+            (int(x), int(y))
+        )
+
+        # Объёмный внешний край.
+        edge = _make_outline(
+            mask,
+            dark,
+            max(2, min(width, height) // 24)
+        )
+
+        canvas.alpha_composite(
+            edge,
+            (int(x), int(y))
+        )
+
+        # Световой кант.
+        highlight_mask = mask.filter(
+            ImageFilter.MinFilter(3)
+        )
+
+        highlight_edge = ImageChops.subtract(
+            mask,
+            highlight_mask
+        )
+
+        highlight_layer = Image.new(
+            "RGBA",
+            size,
+            (*light, 0)
+        )
+        highlight_layer.putalpha(
+            highlight_edge.point(lambda v: int(v * 0.75))
+        )
+
+        canvas.alpha_composite(
+            highlight_layer,
+            (int(x), int(y))
+        )
 
 
 def draw_mosaic_overlay(
@@ -260,56 +535,182 @@ def draw_mosaic_overlay(
 
     palette = _palette(colors)
 
-    # Случайные параметры выбираются один раз.
-    # Seed анимации фиксирует форму и расположение фрагментов.
+    # Один seed на всю композицию.
+    # Благодаря этому ANIMATE не меняет выбранные детали.
     seed = rng.randint(1, 2**30)
     base_rng = random.Random(seed)
 
-    style = base_rng.randrange(len(MOSAIC_STYLES))
-    full_background = base_rng.random() > 0.65
+    canvas = Image.new(
+        "RGBA",
+        (w, h),
+        (0, 0, 0, 0)
+    )
 
-    size = base_rng.choice([
-        max(36, min(w, h) // 20),
-        max(58, min(w, h) // 13),
-        max(85, min(w, h) // 9)
+    # Тип композиции.
+    composition = base_rng.choice([
+        "смешанная",
+        "мозаика",
+        "пазлы",
+        "осколки",
+        "геометрия",
+        "смешанная",
     ])
 
-    # Случайная, но неизменная цветовая палитра композиции.
-    use_palette = palette[:]
-    base_rng.shuffle(use_palette)
+    # Случайный масштаб элементов.
+    scale = base_rng.choice([0.65, 0.85, 1.0, 1.25])
 
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img, "RGBA")
+    base_size = max(
+        25,
+        int(min(w, h) / base_rng.choice([17, 14, 11]) * scale)
+    )
 
-    cells = []
+    count = base_rng.randint(8, 24)
 
-    if style == 2:
-        dx = int(size * 0.88)
-        dy = int(size * 0.76)
+    # Разные схемы расположения.
+    layout = base_rng.choice([
+        "скопление",
+        "диагональ",
+        "разброс",
+        "угол",
+        "полоса",
+    ])
 
-        for row, y in enumerate(range(-dy, h + dy * 2, dy)):
-            offset = dx // 2 if row % 2 else 0
+    center_x = base_rng.randint(w // 4, max(w // 4, 3 * w // 4))
+    center_y = base_rng.randint(h // 4, max(h // 4, 3 * h // 4))
 
-            for x in range(-dx, w + dx * 2, dx):
-                cells.append((x + offset, y))
+    objects = []
 
-    else:
-        for y in range(-size, h + size, size):
-            for x in range(-size, w + size, size):
-                cells.append((x, y))
+    kinds = [
+        "tile",
+        "glass",
+        "hex",
+        "stone",
+        "puzzle",
+        "shard",
+        "glossy",
+    ]
 
-    base_rng.shuffle(cells)
+    if composition == "мозаика":
+        kinds = ["tile", "glass", "hex", "stone", "shard"]
 
-    if full_background:
-        selected = cells
-    else:
-        keep = max(
-            4,
-            int(len(cells) * base_rng.uniform(0.12, 0.32))
+    elif composition == "пазлы":
+        kinds = ["puzzle"]
+
+    elif composition == "осколки":
+        kinds = ["glass", "stone", "shard"]
+
+    elif composition == "геометрия":
+        kinds = ["hex", "tile", "shard"]
+
+    # Каждый элемент выбирается независимо.
+    for index in range(count):
+        kind = base_rng.choice(kinds)
+
+        if layout == "скопление":
+            x = int(base_rng.gauss(center_x, w * 0.15))
+            y = int(base_rng.gauss(center_y, h * 0.12))
+
+        elif layout == "диагональ":
+            t = base_rng.random()
+            x = int(t * w + base_rng.randint(-base_size, base_size))
+            y = int(t * h + base_rng.randint(-base_size, base_size))
+
+        elif layout == "полоса":
+            x = base_rng.randint(0, w)
+            y = center_y + base_rng.randint(-base_size * 2, base_size * 2)
+
+        elif layout == "угол":
+            x = base_rng.randint(0, max(1, w // 3))
+            y = base_rng.randint(0, max(1, h // 3))
+
+            if base_rng.random() > 0.5:
+                x = w - x
+
+            if base_rng.random() > 0.5:
+                y = h - y
+
+        else:
+            x = base_rng.randint(0, w)
+            y = base_rng.randint(0, h)
+
+        piece_w = base_rng.randint(
+            max(18, int(base_size * 0.65)),
+            max(25, int(base_size * 1.45))
         )
-        selected = cells[:keep]
 
-    # Порядок и траектории движения сохраняются.
+        piece_h = base_rng.randint(
+            max(18, int(base_size * 0.65)),
+            max(25, int(base_size * 1.45))
+        )
+
+        color = palette[base_rng.randrange(len(palette))]
+
+        # Цветной или контурный элемент.
+        # Вероятность меняется от композиции к композиции.
+        outline_chance = base_rng.choice([
+            0.0,
+            0.2,
+            0.35,
+            0.5,
+            0.7,
+            1.0,
+        ])
+
+        outline_only = base_rng.random() < outline_chance
+
+        # Случайные отдельные контурные элементы
+        # среди цветных и наоборот.
+        objects.append({
+            "x": x,
+            "y": y,
+            "w": piece_w,
+            "h": piece_h,
+            "kind": kind,
+            "color": color,
+            "outline": outline_only,
+            "seed": base_rng.randint(1, 999999999),
+        })
+
+    # Смешанная композиция может содержать
+    # всего один элемент другого типа.
+    if composition == "смешанная" and objects:
+        special_count = base_rng.randint(
+            1,
+            min(5, len(objects))
+        )
+
+        special_kinds = [
+            "puzzle",
+            "glass",
+            "hex",
+            "stone",
+            "shard",
+            "tile",
+        ]
+
+        for i in range(special_count):
+            obj = objects[base_rng.randrange(len(objects))]
+            obj["kind"] = base_rng.choice(special_kinds)
+
+    # Дополнительная случайность заполнения:
+    # все цветные, все контурные или смешанные.
+    fill_mode = base_rng.choice([
+        "mixed",
+        "mixed",
+        "mixed",
+        "all_color",
+        "all_outline",
+    ])
+
+    if fill_mode == "all_color":
+        for obj in objects:
+            obj["outline"] = False
+
+    elif fill_mode == "all_outline":
+        for obj in objects:
+            obj["outline"] = True
+
+    # Фиксируем траектории и порядок.
     p = max(0.0, min(1.0, float(progress)))
 
     if not is_anim:
@@ -317,35 +718,45 @@ def draw_mosaic_overlay(
 
     assemble = min(1.0, p * 1.25)
 
-    for index, (tx, ty) in enumerate(selected):
-        piece_rng = random.Random(seed + index * 7919)
+    for index, obj in enumerate(objects):
+        x = obj["x"]
+        y = obj["y"]
 
-        color = use_palette[index % len(use_palette)]
+        piece_w = obj["w"]
+        piece_h = obj["h"]
 
-        # У каждой частицы своя начальная позиция.
         if is_anim:
-            start_x = tx + int(
-                math.cos(index * 2.17) * w * 0.35
+            start_x = x + int(
+                math.cos(index * 2.17) * w * 0.28
             )
-            start_y = ty + int(
-                math.sin(index * 1.73) * h * 0.35
+            start_y = y + int(
+                math.sin(index * 1.83) * h * 0.28
             )
 
-            x = int(start_x * (1 - assemble) + tx * assemble)
-            y = int(start_y * (1 - assemble) + ty * assemble)
+            draw_x = int(
+                start_x * (1 - assemble) + x * assemble
+            )
+
+            draw_y = int(
+                start_y * (1 - assemble) + y * assemble
+            )
         else:
-            x, y = tx, ty
+            draw_x = x
+            draw_y = y
 
-        # В прозрачном режиме фрагменты расположены
-        # отдельными группами, а не закрывают весь экран.
-        _draw_piece(
-            draw,
-            style,
-            x,
-            y,
-            size,
-            color,
-            piece_rng
+        # Локальная генерация сохраняет форму
+        # и внешний вид элемента между кадрами.
+        piece_rng = random.Random(obj["seed"])
+
+        _render_piece(
+            canvas,
+            draw_x - piece_w // 2,
+            draw_y - piece_h // 2,
+            (piece_w, piece_h),
+            obj["kind"],
+            obj["color"],
+            obj["outline"],
+            piece_rng,
         )
 
-    return img
+    return canvas
