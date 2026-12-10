@@ -18,40 +18,56 @@ def _light(color, amount):
     )
 
 
-def _draw_pattern_strip(length, thick, pattern_id, color,
+def _paste_clipped(base, layer, xy):
+    x, y = map(int, xy)
+
+    left = max(0, x)
+    top = max(0, y)
+    right = min(base.width, x + layer.width)
+    bottom = min(base.height, y + layer.height)
+
+    if right <= left or bottom <= top:
+        return
+
+    crop = layer.crop((
+        left - x,
+        top - y,
+        right - x,
+        bottom - y
+    ))
+
+    base.alpha_composite(crop, (left, top))
+
+
+def _draw_pattern_strip(length, thick, pattern_id, color, rng,
                         mirror_y=False, mirror_x=False):
 
     tile_w = max(48, int(thick * 1.45))
-    tile = Image.new(
-        "RGBA", (tile_w, thick), (0, 0, 0, 0)
-    )
-
+    tile = Image.new("RGBA", (tile_w, thick), (0, 0, 0, 0))
     d = ImageDraw.Draw(tile, "RGBA")
 
     base = tuple(color[:3])
-    dark = _shade(base, 0.43)
-    mid = _shade(base, 0.78)
-    bright = _light(base, 55)
+    dark = _shade(base, 0.38)
+    mid = _shade(base, 0.76)
+    bright = _light(base, 65)
 
     lw = max(2, thick // 17)
     m = lw + 3
 
-    # Подложка орнаментальной ленты.
     d.rectangle(
-        (0, 0, tile_w - 1, thick - 1),
-        fill=(*_shade(base, 0.55), 235)
+        (0, 0, tile_w-1, thick-1),
+        fill=(*_shade(base, 0.48), 255)
     )
 
     d.rectangle(
-        (m, m, tile_w - m, thick - m),
-        fill=(*_shade(base, 0.83), 235),
-        outline=(*bright, 230),
-        width=max(1, lw // 2)
+        (m, m, tile_w-m, thick-m),
+        fill=(*_shade(base, 0.78), 255),
+        outline=(*bright, 245),
+        width=max(1, lw//2)
     )
 
-    # Восемь видов орнамента.
+    # 0. Греческий меандр.
     if pattern_id == 0:
-        # Греческий меандр.
         pts = [
             (0, thick-m),
             (tile_w*.25, thick-m),
@@ -71,8 +87,8 @@ def _draw_pattern_strip(length, thick, pattern_id, color,
             joint="curve"
         )
 
+    # 1. Волны и завитки.
     elif pattern_id == 1:
-        # Волны и завитки.
         d.arc(
             [-tile_w*.2, m, tile_w*.9, thick*1.35],
             185, 355,
@@ -86,19 +102,16 @@ def _draw_pattern_strip(length, thick, pattern_id, color,
             fill=(*bright, 255),
             width=lw
         )
-        d.line(
-            (0, thick-m, int(tile_w*.22), thick-m),
-            fill=(*bright, 255),
-            width=lw
+        d.arc(
+            [tile_w*.55, thick*.1,
+             tile_w*1.1, thick*.9],
+            180, 350,
+            fill=(*mid, 255),
+            width=max(1, lw//2)
         )
 
+    # 2. Зубчатый орнамент.
     elif pattern_id == 2:
-        # Зубцы.
-        d.line(
-            (0, m, tile_w, m),
-            fill=(*bright, 255),
-            width=lw
-        )
         pts = [
             (0, int(thick*.35)),
             (int(tile_w*.25), int(thick*.35)),
@@ -106,19 +119,15 @@ def _draw_pattern_strip(length, thick, pattern_id, color,
             (int(tile_w*.75), int(thick*.35)),
             (tile_w, int(thick*.35))
         ]
+        d.line(pts, fill=(*bright, 255), width=lw)
         d.line(
-            pts,
+            (0, m, tile_w, m),
             fill=(*bright, 255),
             width=lw
         )
 
+    # 3. Ступенчатый орнамент.
     elif pattern_id == 3:
-        # Ступенчатые зубцы.
-        d.line(
-            (0, thick-m, tile_w, thick-m),
-            fill=(*bright, 255),
-            width=lw
-        )
         pts = [
             (0, int(thick*.62)),
             (int(tile_w*.25), int(thick*.62)),
@@ -127,75 +136,39 @@ def _draw_pattern_strip(length, thick, pattern_id, color,
             (int(tile_w*.75), int(thick*.62)),
             (tile_w, int(thick*.62))
         ]
-        d.line(
-            pts,
-            fill=(*bright, 255),
-            width=lw
-        )
-
-    elif pattern_id == 4:
-        # Ромбовидная решётка.
-        d.line(
-            (0, m, tile_w, m),
-            fill=(*bright, 255),
-            width=lw
-        )
+        d.line(pts, fill=(*bright, 255), width=lw)
         d.line(
             (0, thick-m, tile_w, thick-m),
-            fill=(*bright, 255),
-            width=lw
-        )
-        d.polygon(
-            [
-                (0, m),
-                (tile_w//2, m),
-                (tile_w//4, thick//2)
-            ],
-            fill=(*mid, 255)
-        )
-        d.polygon(
-            [
-                (tile_w//2, thick-m),
-                (tile_w, thick-m),
-                (tile_w*3//4, thick//2)
-            ],
-            fill=(*mid, 255)
-        )
-        d.line(
-            [
-                (0, thick-m),
-                (tile_w//2, m),
-                (tile_w, thick-m)
-            ],
-            fill=(*bright, 255),
-            width=lw
-        )
-        d.line(
-            [
-                (0, m),
-                (tile_w//2, thick-m),
-                (tile_w, m)
-            ],
-            fill=(*bright, 255),
+            fill=(*dark, 255),
             width=lw
         )
 
+    # 4. Ромбовидная решётка.
+    elif pattern_id == 4:
+        for x in range(-tile_w, tile_w*2, tile_w//2):
+            d.line(
+                (x, m, x+tile_w//2, thick-m),
+                fill=(*bright, 255),
+                width=lw
+            )
+            d.line(
+                (x, thick-m, x+tile_w//2, m),
+                fill=(*mid, 255),
+                width=lw
+            )
+
+    # 5. Двойная молния.
     elif pattern_id == 5:
-        # Двойная молния.
         for off in (0, int(thick*.24)):
             pts = [
                 (0, thick-m-off),
                 (tile_w//2, m+int(thick*.24)-off),
                 (tile_w, thick-m-off)
             ]
-            d.line(
-                pts,
-                fill=(*bright, 255),
-                width=lw
-            )
+            d.line(pts, fill=(*bright, 255), width=lw)
 
+    # 6. Пирамидальная ступенчатая лента.
     elif pattern_id == 6:
-        # Пирамидальная ступенчатая лента.
         pts = [
             (0, thick-m),
             (int(tile_w*.2), thick-m),
@@ -208,14 +181,10 @@ def _draw_pattern_strip(length, thick, pattern_id, color,
             (int(tile_w*.8), thick-m),
             (tile_w, thick-m)
         ]
-        d.line(
-            pts,
-            fill=(*bright, 255),
-            width=lw
-        )
+        d.line(pts, fill=(*bright, 255), width=lw)
 
+    # 7. Геометрическая цепь.
     else:
-        # Геометрическая цепь.
         d.rectangle(
             [m, m, int(tile_w*.65), thick-m],
             outline=(*bright, 255),
@@ -231,55 +200,59 @@ def _draw_pattern_strip(length, thick, pattern_id, color,
             outline=(*bright, 255),
             width=lw
         )
+        d.ellipse(
+            (
+                tile_w*.35, thick*.25,
+                tile_w*.65, thick*.75
+            ),
+            outline=(*mid, 255),
+            width=lw
+        )
 
-    # Объёмная тень под линиями орнамента.
-    shadow = Image.new(
-        "RGBA", tile.size, (0, 0, 0, 0)
+    # Тёмные углубления под рельефными линиями.
+    relief = Image.new("RGBA", tile.size, (0, 0, 0, 0))
+    relief_draw = ImageDraw.Draw(relief)
+    relief_draw.line(
+        (0, thick-2, tile_w, thick-2),
+        fill=(0, 0, 0, 115),
+        width=max(2, lw)
     )
-    shadow_draw = ImageDraw.Draw(shadow)
+    tile.alpha_composite(relief)
 
-    alpha = tile.getchannel("A")
-    shadow_draw.bitmap(
-        (2, 3),
-        alpha,
-        fill=(0, 0, 0, 100)
-    )
-
-    # Микрорельеф и сколы.
-    td = ImageDraw.Draw(tile, "RGBA")
-
-    for _ in range(max(15, thick//2)):
-        x = random.randint(0, tile_w-1)
-        y = random.randint(0, thick-1)
-
-        if random.random() < 0.5:
-            c = (*bright, random.randint(20, 80))
-        else:
-            c = (*dark, random.randint(25, 100))
-
-        td.point((x, y), fill=c)
-
-    # Верхний и нижний металлический блик.
-    td.line(
+    # Верхние металлические блики.
+    d = ImageDraw.Draw(tile, "RGBA")
+    d.line(
         (0, 1, tile_w, 1),
-        fill=(*bright, 130),
+        fill=(*bright, 150),
         width=1
     )
-    td.line(
-        (0, thick-2, tile_w, thick-2),
-        fill=(*dark, 180),
-        width=max(1, lw//2)
-    )
+
+    # Микрорельеф, царапины и потёртости.
+    for _ in range(max(20, thick//2)):
+        x = rng.randint(0, tile_w-1)
+        y = rng.randint(0, thick-1)
+
+        if rng.random() < 0.5:
+            c = (*bright, rng.randint(20, 85))
+        else:
+            c = (*dark, rng.randint(25, 115))
+
+        d.point((x, y), fill=c)
+
+    for _ in range(max(3, thick//12)):
+        x = rng.randint(0, tile_w-1)
+        y = rng.randint(2, thick-3)
+        d.line(
+            (x, y, min(tile_w-1, x+rng.randint(2, 9)), y-1),
+            fill=(*bright, rng.randint(35, 100)),
+            width=1
+        )
 
     if mirror_x:
-        tile = tile.transpose(
-            Image.Transpose.FLIP_LEFT_RIGHT
-        )
+        tile = tile.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 
     if mirror_y:
-        tile = tile.transpose(
-            Image.Transpose.FLIP_TOP_BOTTOM
-        )
+        tile = tile.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
 
     strip = Image.new(
         "RGBA",
@@ -293,21 +266,21 @@ def _draw_pattern_strip(length, thick, pattern_id, color,
     return strip, tile_w
 
 
-def _place_strip(img, strip, x, y):
-    # Мягкая тень.
+def _place_strip(img, strip, x, y, blur=4):
     alpha = strip.getchannel("A")
+
     shadow = Image.new(
         "RGBA", strip.size, (0, 0, 0, 0)
     )
     shadow.putalpha(
-        alpha.point(lambda a: int(a*.48))
+        alpha.point(lambda a: int(a*.52))
     )
     shadow = shadow.filter(
-        ImageFilter.GaussianBlur(4)
+        ImageFilter.GaussianBlur(max(2, blur))
     )
 
-    img.alpha_composite(shadow, (x+4, y+5))
-    img.alpha_composite(strip, (x, y))
+    _paste_clipped(img, shadow, (x+5, y+6))
+    _paste_clipped(img, strip, (x, y))
 
 
 def draw_antika_overlay(w, h, rng, colors,
@@ -320,53 +293,57 @@ def draw_antika_overlay(w, h, rng, colors,
         "RGBA", (w, h), (0, 0, 0, 0)
     )
 
-    if not colors:
-        colors = [(190, 160, 105)]
+    palette = []
 
-    # Фиксируем орнамент на всю анимацию.
-    local_rng = random.Random(
-        rng.randint(1, 999999)
-    )
+    for color in colors or []:
+        try:
+            palette.append(tuple(
+                max(0, min(255, int(v)))
+                for v in color[:3]
+            ))
+        except (TypeError, ValueError):
+            pass
 
-    layout = local_rng.randint(0, 3)
+    if not palette:
+        palette = [(190, 160, 105)]
 
-    # Более тонкие полосы, чтобы не перекрывать видео.
+    # Все элементы композиции фиксируются одним seed.
+    local_rng = random.Random(rng.randint(1, 999999))
+
+    layout = local_rng.randint(0, 5)
+
     thick = max(
         28,
-        int(min(w, h) * local_rng.uniform(0.035, 0.065))
+        int(min(w, h)*local_rng.uniform(.035, .065))
     )
 
-    p = max(0.0, min(1.0, float(progress)))
-
-    if not is_anim:
-        p = 0.25
-
-    color1 = tuple(local_rng.choice(colors)[:3])
-    color2 = tuple(local_rng.choice(colors)[:3])
+    color1 = local_rng.choice(palette)
+    color2 = local_rng.choice(palette)
 
     pattern1 = local_rng.randint(0, 7)
-    pattern2 = (
-        pattern1 if local_rng.random() > 0.35
-        else local_rng.randint(0, 7)
-    )
+    pattern2 = local_rng.randint(0, 7)
+
+    # Скорость движения орнамента.
+    p = max(0.0, min(1.0, float(progress)))
+    movement = p if is_anim else 0.0
 
     def place_horiz(y_pos, pat_id, direction, mirror=False):
         strip, tile_w = _draw_pattern_strip(
             w, thick, pat_id, color1,
+            local_rng,
             mirror_y=mirror
         )
 
         shift = int(
-            (p * tile_w * 4 * direction) % tile_w
+            (movement*tile_w*2*direction) % tile_w
         ) - tile_w
 
-        _place_strip(
-            img, strip, shift, int(y_pos)
-        )
+        _place_strip(img, strip, shift, int(y_pos))
 
     def place_vert(x_pos, pat_id, direction, mirror=False):
         strip, tile_w = _draw_pattern_strip(
             h, thick, pat_id, color2,
+            local_rng,
             mirror_y=mirror
         )
 
@@ -377,12 +354,10 @@ def draw_antika_overlay(w, h, rng, colors,
         )
 
         shift = int(
-            (p * tile_w * 4 * direction) % tile_w
+            (movement*tile_w*2*direction) % tile_w
         ) - tile_w
 
-        _place_strip(
-            img, strip, int(x_pos), shift
-        )
+        _place_strip(img, strip, int(x_pos), shift)
 
     if layout == 0:
         # Полная античная рамка.
@@ -401,9 +376,26 @@ def draw_antika_overlay(w, h, rng, colors,
         place_vert(int(w*.045), pattern1, 1)
         place_vert(int(w*.955)-thick, pattern2, -1, True)
 
+    elif layout == 3:
+        # Только верхний декоративный элемент.
+        place_horiz(
+            int(h*.08),
+            pattern1,
+            1
+        )
+
+    elif layout == 4:
+        # Только нижний декоративный элемент.
+        place_horiz(
+            int(h*.88)-thick,
+            pattern2,
+            -1,
+            True
+        )
+
     else:
         # Одна самостоятельная орнаментальная полоса.
-        if local_rng.random() > 0.45:
+        if local_rng.random() > .45:
             y = local_rng.choice([
                 int(h*.10),
                 (h-thick)//2,
@@ -412,7 +404,7 @@ def draw_antika_overlay(w, h, rng, colors,
             place_horiz(
                 y, pattern1,
                 local_rng.choice([-1, 1]),
-                local_rng.random() > 0.5
+                local_rng.random() > .5
             )
         else:
             x = local_rng.choice([
@@ -423,7 +415,7 @@ def draw_antika_overlay(w, h, rng, colors,
             place_vert(
                 x, pattern1,
                 local_rng.choice([-1, 1]),
-                local_rng.random() > 0.5
+                local_rng.random() > .5
             )
 
     return img
