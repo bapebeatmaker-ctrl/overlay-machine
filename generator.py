@@ -130,9 +130,9 @@ def render_single(
         )
 
     elif cat == 9:
-        # Текущая версия wood_fx.py пока не принимает палитру.
+        # Передаём выбранные пользователем цвета в генератор коры.
         result = draw_wood_overlay(
-            w, h, rng, progress, is_anim
+            w, h, rng, progress, is_anim, colors=colors
         )
 
     elif cat == 10:
@@ -177,8 +177,7 @@ def render_single(
 
     elif cat == 18:
         # Случайный микс из 3–4 разных эффектов.
-        # Категории 19 и 20 исключены, чтобы микс
-        # не запускал сам себя и не подменялся картинкой.
+        # Не включает сам микс и пользовательскую картинку.
         available = list(range(18))
         selected = rng.sample(
             available,
