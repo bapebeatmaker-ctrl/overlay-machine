@@ -1,49 +1,284 @@
+
 import math
 import random
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
-def _make_tape_strip(length, width, style, col, rng):
-    im = Image.new("RGBA", (length + 30, width + 10), (0, 0, 0, 0))
+
+def _clamp_color(color):
+    try:
+        return tuple(
+            max(0, min(255, int(v)))
+            for v in color[:3]
+        )
+    except Exception:
+        return (220, 220, 220)
+
+
+def _lighten(color, amount=35):
+    return tuple(
+        min(255, c + amount)
+        for c in color
+    )
+
+
+def _darken(color, amount=55):
+    return tuple(
+        max(0, c - amount)
+        for c in color
+    )
+
+
+def _rough_edge(length, width, rng, amplitude):
+    points = []
+    step = max(4, width // 7)
+
+    for y in range(0, width + step, step):
+        points.append((
+            rng.randint(-amplitude, amplitude),
+            min(width, y)
+        ))
+
+    return points
+
+
+def _make_tape_strip(length, width, style, color, rng):
+    margin = max(12, width // 3)
+
+    im = Image.new(
+        "RGBA",
+        (length + margin * 2, width + margin * 2),
+        (0, 0, 0, 0)
+    )
+
     d = ImageDraw.Draw(im, "RGBA")
-    if style == 0:
-        fill_c, edge_c, gloss = (232, 238, 245, 138), (255, 255, 255, 195), True
-    elif style == 1:
-        fill_c, edge_c, gloss = (234, 224, 192, 228), (212, 198, 162, 245), False
-    else:
-        fill_c, edge_c, gloss = (*col, 238), tuple(min(255, c + 35) for c in col) + (250,), True
 
-    # Рваные зубчатые края отрыва слева и справа
-    pts_l = [(15 + rng.randint(-6, 6), y) for y in range(5, width + 6, max(4, width // 8))]
-    pts_r = [(15 + length + rng.randint(-6, 6), y) for y in range(5, width + 6, max(4, width // 8))]
-    poly = pts_l + list(reversed(pts_r))
-    d.polygon(poly, fill=fill_c, outline=edge_c)
+    x0 = margin
+    y0 = margin
+    x1 = x0 + length
+    y1 = y0 + width
+
+    color = _clamp_color(color)
+
+    if style == 0:
+        # Прозрачный скотч
+        fill = (225, 238, 245, 105)
+        edge = (255, 255, 255, 190)
+        gloss = True
+
+    elif style == 1:
+        # Старая бумажная клейкая лента
+        fill = (220, 205, 166, 225)
+        edge = (250, 231, 190, 245)
+        gloss = False
+
+    elif style == 2:
+        # Цветная виниловая лента
+        fill = (*color, 235)
+        edge = (*_lighten(color, 45), 255)
+        gloss = True
+
+    elif style == 3:
+        # Малярная лента
+        fill = (190, 181, 155, 225)
+        edge = (235, 226, 200, 245)
+        gloss = False
+
+    else:
+        # Полупрозрачная техническая лента
+        fill = (*color, 150)
+        edge = (*_lighten(color, 60), 220)
+        gloss = True
+
+    # Неровные рваные края на концах ленты.
+    left = [
+        (x0 + rng.randint(-5, 5), y0 + y)
+        for _, y in _rough_edge(length, width, rng, 5)
+    ]
+
+    right = [
+        (x1 + rng.randint(-5, 5), y0 + y)
+        for _, y in _rough_edge(length, width, rng, 5)
+    ]
+
+    polygon = left + list(reversed(right))
+
+    d.polygon(
+        polygon,
+        fill=fill,
+        outline=edge
+    )
+
+    # Тонкие продольные края.
+    d.line(
+        (x0 + 4, y0 + 2, x1 - 4, y0 + 2),
+        fill=edge,
+        width=max(1, width // 35)
+    )
+
+    d.line(
+        (x0 + 4, y1 - 2, x1 - 4, y1 - 2),
+        fill=(*_darken(color, 15), 100),
+        width=max(1, width // 35)
+    )
 
     if gloss:
-        d.line([(20, 8), (length + 10, 8)], fill=(255, 255, 255, 175), width=2)
-        d.line([(20, width + 2), (length + 10, width + 2)], fill=(255, 255, 255, 145), width=2)
-    for _ in range(rng.randint(3, 8)):
-        wx = rng.randint(25, max(30, length))
-        d.line([(wx, 6), (wx + rng.randint(-12, 12), width + 4)], fill=(255, 255, 255, 95), width=2)
+        d.line(
+            (x0 + 8, y0 + width * 0.25,
+             x1 - 8, y0 + width * 0.25),
+            fill=(255, 255, 255, 125),
+            width=max(1, width // 12)
+        )
+
+        # Световые блики.
+        for _ in range(rng.randint(2, 5)):
+            px = rng.randint(x0 + 5, max(x0 + 5, x1 - 5))
+            py = rng.randint(y0 + 4, max(y0 + 4, y1 - 4))
+
+            d.line(
+                (px, py, px + rng.randint(4, 18), py),
+                fill=(255, 255, 255, 90),
+                width=2
+            )
+
+    # Волокна, складки и небольшие заломы.
+    for _ in range(rng.randint(3, 9)):
+        px = rng.randint(x0 + 3, max(x0 + 3, x1 - 3))
+        py = rng.randint(y0 + 3, max(y0 + 3, y1 - 3))
+
+        d.line(
+            (
+                px,
+                py,
+                px + rng.randint(-8, 8),
+                py + rng.randint(-3, 3)
+            ),
+            fill=(255, 255, 255, rng.randint(35, 100)),
+            width=1
+        )
+
+    # Иногда оторванный уголок.
+    if rng.random() < 0.45:
+        side = rng.choice([x0, x1])
+        corner = [
+            (side, y0),
+            (side + rng.randint(-12, 12), y0 + rng.randint(4, 12)),
+            (side, y0 + rng.randint(12, width // 2 + 1))
+        ]
+
+        d.polygon(
+            corner,
+            fill=(*_lighten(color, 45), 160)
+        )
+
     return im
 
-def draw_tape_overlay(w, h, rng, colors, progress=0.5, is_anim=False):
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    count = rng.randint(1, 5)
-    p = progress if is_anim else 1.0
-    vis_count = max(1, int(math.ceil(count * max(0.15, p))))
 
-    for i in range(vis_count):
-        style = rng.randint(0, 2)
-        col = rng.choice(colors)
-        tw = rng.randint(max(34, min(w, h) // 18), max(95, min(w, h) // 7))
-        tl = rng.randint(int(min(w, h) * 0.28), int(max(w, h) * 0.88))
-        frac = min(1.0, (p * count - i)) if is_anim else 1.0
-        cur_len = max(30, int(tl * max(0.15, frac)))
+def _place_strip(canvas, strip, cx, cy, angle):
+    rotated = strip.rotate(
+        angle,
+        expand=True,
+        resample=Image.Resampling.BICUBIC
+    )
 
-        strip = _make_tape_strip(cur_len, tw, style, col, rng)
-        ang = rng.choice([0, 90, -45, 45, rng.uniform(-35, 35)])
-        rot = strip.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC)
-        cx = rng.randint(int(w * 0.14), int(w * 0.86))
-        cy = rng.randint(int(h * 0.14), int(h * 0.86))
-        img.alpha_composite(rot, (int(cx - rot.width // 2), int(cy - rot.height // 2)))
+    x = int(cx - rotated.width / 2)
+    y = int(cy - rotated.height / 2)
+
+    canvas.alpha_composite(
+        rotated,
+        (x, y)
+    )
+
+
+def draw_tape_overlay(w, h, rng, colors,
+                      progress=0.5, is_anim=False):
+
+    img = Image.new(
+        "RGBA",
+        (w, h),
+        (0, 0, 0, 0)
+    )
+
+    if w < 1 or h < 1:
+        return img
+
+    if not colors:
+        colors = [(230, 220, 190)]
+
+    p = max(0.0, min(1.0, float(progress))) if is_anim else 1.0
+
+    # Количество фрагментов фиксируется начальным seed.
+    count = rng.randint(2, 6)
+
+    min_dim = min(w, h)
+    max_dim = max(w, h)
+
+    for i in range(count):
+
+        # Постепенное появление полос.
+        if is_anim:
+            visibility = p * count - i
+
+            if visibility <= 0:
+                continue
+
+            reveal = min(1.0, visibility)
+        else:
+            reveal = 1.0
+
+        style = rng.randint(0, 4)
+        color = _clamp_color(rng.choice(colors))
+
+        width = rng.randint(
+            max(14, min_dim // 65),
+            max(24, min_dim // 25)
+        )
+
+        full_length = rng.randint(
+            max(45, int(min_dim * 0.22)),
+            max(60, int(max_dim * 0.75))
+        )
+
+        current_length = max(
+            25,
+            int(full_length * reveal)
+        )
+
+        strip = _make_tape_strip(
+            current_length,
+            width,
+            style,
+            color,
+            rng
+        )
+
+        angle = rng.choice([
+            0,
+            0,
+            90,
+            -90,
+            45,
+            -45,
+            rng.uniform(-35, 35)
+        ])
+
+        # Распределение по всей площади,
+        # но без обязательной рамки по краям.
+        cx = rng.randint(
+            int(w * 0.12),
+            max(int(w * 0.12), int(w * 0.88))
+        )
+
+        cy = rng.randint(
+            int(h * 0.10),
+            max(int(h * 0.10), int(h * 0.90))
+        )
+
+        _place_strip(
+            img,
+            strip,
+            cx,
+            cy,
+            angle
+        )
+
     return img
