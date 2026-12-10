@@ -51,11 +51,13 @@ class OverlayMachine:
         self.anim_idx = 0
         self.anim_run = False
         self.busy = False
+
         self.colors = [
             (255, 255, 255),
             (239, 68, 68),
             (30, 30, 35),
         ]
+
         self.bg_color = (20, 20, 20)
 
         self.ratios = {
@@ -76,13 +78,29 @@ class OverlayMachine:
             except Exception:
                 pass
 
-        self.root.after(200, lambda: self._render_static(False))
+        self.root.after(
+            200,
+            lambda: self._render_static(False)
+        )
+
+    def _close_frames(self):
+        """Освобождает временные кадры анимации."""
+
+        old_frames = self.frames
+        self.frames = []
+
+        if hasattr(old_frames, "close"):
+            try:
+                old_frames.close()
+            except Exception:
+                pass
 
     def _drop_files(self, files):
         if not files:
             return
 
         path = files[0]
+
         if isinstance(path, bytes):
             path = path.decode("mbcs", errors="ignore")
 
@@ -93,14 +111,31 @@ class OverlayMachine:
 
     def _build_ui(self):
         main = tk.Frame(self.root, bg=BG)
-        main.pack(fill="both", expand=True, padx=12, pady=10)
+        main.pack(
+            fill="both",
+            expand=True,
+            padx=12,
+            pady=10
+        )
 
-        left = tk.Frame(main, bg=PANEL, width=410)
-        left.pack(side="left", fill="y", padx=(0, 12))
+        left = tk.Frame(
+            main,
+            bg=PANEL,
+            width=410
+        )
+        left.pack(
+            side="left",
+            fill="y",
+            padx=(0, 12)
+        )
         left.pack_propagate(False)
 
         right = tk.Frame(main, bg=PANEL)
-        right.pack(side="right", fill="both", expand=True)
+        right.pack(
+            side="right",
+            fill="both",
+            expand=True
+        )
 
         tk.Label(
             left,
@@ -108,7 +143,11 @@ class OverlayMachine:
             bg=PANEL,
             fg="#ef4444",
             font=("Arial", 15, "bold")
-        ).pack(anchor="w", padx=12, pady=(9, 5))
+        ).pack(
+            anchor="w",
+            padx=12,
+            pady=(9, 5)
+        )
 
         tk.Label(
             left,
@@ -116,7 +155,11 @@ class OverlayMachine:
             bg=PANEL,
             fg=TEXT,
             font=("Arial", 9, "bold")
-        ).pack(anchor="w", padx=12, pady=(3, 5))
+        ).pack(
+            anchor="w",
+            padx=12,
+            pady=(3, 5)
+        )
 
         categories = tk.Frame(left, bg=PANEL)
         categories.pack(fill="x", padx=12)
@@ -138,6 +181,7 @@ class OverlayMachine:
                 exportselection=False,
                 activestyle="none"
             )
+
             lb.pack(
                 side="left",
                 fill="both",
@@ -154,10 +198,12 @@ class OverlayMachine:
             lb.bind(
                 "<ButtonRelease-1>",
                 lambda event, side=column: self._category_click(
-                    event, side
+                    event,
+                    side
                 ),
                 add="+"
             )
+
             self.cat_lists.append(lb)
 
         if self.cat_lists[0].size():
@@ -169,7 +215,11 @@ class OverlayMachine:
             bg=PANEL,
             fg=TEXT,
             font=("Arial", 9, "bold")
-        ).pack(anchor="w", padx=12, pady=(9, 4))
+        ).pack(
+            anchor="w",
+            padx=12,
+            pady=(9, 4)
+        )
 
         color_row = tk.Frame(left, bg=PANEL)
         color_row.pack(fill="x", padx=10)
@@ -186,6 +236,7 @@ class OverlayMachine:
                 relief="flat",
                 font=("Arial", 8, "bold")
             )
+
             btn.pack(
                 side="left",
                 fill="x",
@@ -193,6 +244,7 @@ class OverlayMachine:
                 padx=2,
                 ipady=5
             )
+
             self.col_btns.append(btn)
 
         self.bg_btn = tk.Button(
@@ -204,6 +256,7 @@ class OverlayMachine:
             relief="flat",
             font=("Arial", 8, "bold")
         )
+
         self.bg_btn.pack(
             side="left",
             fill="x",
@@ -218,11 +271,16 @@ class OverlayMachine:
             bg=PANEL,
             fg=TEXT,
             font=("Arial", 9, "bold")
-        ).pack(anchor="w", padx=12, pady=(9, 3))
+        ).pack(
+            anchor="w",
+            padx=12,
+            pady=(9, 3)
+        )
 
         self.ratio_var = tk.StringVar(
             value="9:16 — Shorts (1080×1920)"
         )
+
         ttk.Combobox(
             left,
             textvariable=self.ratio_var,
@@ -236,7 +294,11 @@ class OverlayMachine:
             bg=PANEL,
             fg=TEXT,
             font=("Arial", 9, "bold")
-        ).pack(anchor="w", padx=12, pady=(8, 2))
+        ).pack(
+            anchor="w",
+            padx=12,
+            pady=(8, 2)
+        )
 
         self.mode_var = tk.StringVar(value="static")
 
@@ -265,7 +327,10 @@ class OverlayMachine:
             selectcolor=FIELD,
             activebackground=PANEL,
             font=("Arial", 8)
-        ).pack(side="left", padx=(12, 0))
+        ).pack(
+            side="left",
+            padx=(12, 0)
+        )
 
         tk.Label(
             left,
@@ -273,9 +338,14 @@ class OverlayMachine:
             bg=PANEL,
             fg=TEXT,
             font=("Arial", 9, "bold")
-        ).pack(anchor="w", padx=12, pady=(7, 2))
+        ).pack(
+            anchor="w",
+            padx=12,
+            pady=(7, 2)
+        )
 
         self.dur_var = tk.StringVar(value="3")
+
         ttk.Combobox(
             left,
             textvariable=self.dur_var,
@@ -289,18 +359,21 @@ class OverlayMachine:
             self.generate,
             "#2563eb"
         )
+
         self._action_button(
             left,
             "ANIMATE — ОЖИВИТЬ ЭТУ КОМПОЗИЦИЮ",
             self.gen_anim,
             "#7c3aed"
         )
+
         self._action_button(
             left,
             "SAVE — СОХРАНИТЬ",
             self.save_res,
             "#059669"
         )
+
         self._action_button(
             left,
             "RANDOM — СЛУЧАЙНЫЙ МИКС",
@@ -316,7 +389,12 @@ class OverlayMachine:
             font=("Arial", 8),
             anchor="w"
         )
-        self.status.pack(fill="x", padx=12, pady=(5, 3))
+
+        self.status.pack(
+            fill="x",
+            padx=12,
+            pady=(5, 3)
+        )
 
         drop = tk.Frame(
             left,
@@ -324,7 +402,13 @@ class OverlayMachine:
             highlightbackground="#334155",
             highlightthickness=1
         )
-        drop.pack(fill="both", expand=True, padx=12, pady=(4, 10))
+
+        drop.pack(
+            fill="both",
+            expand=True,
+            padx=12,
+            pady=(4, 10)
+        )
 
         tk.Label(
             drop,
@@ -332,7 +416,11 @@ class OverlayMachine:
             bg="#161920",
             fg=TEXT,
             font=("Arial", 9, "bold")
-        ).pack(anchor="w", padx=9, pady=(7, 2))
+        ).pack(
+            anchor="w",
+            padx=9,
+            pady=(7, 2)
+        )
 
         tk.Button(
             drop,
@@ -342,7 +430,12 @@ class OverlayMachine:
             fg="white",
             relief="flat",
             font=("Arial", 8, "bold")
-        ).pack(fill="x", padx=8, pady=4, ipady=4)
+        ).pack(
+            fill="x",
+            padx=8,
+            pady=4,
+            ipady=4
+        )
 
         self.keep_var = tk.BooleanVar(value=False)
 
@@ -356,7 +449,10 @@ class OverlayMachine:
             selectcolor="#0f172a",
             activebackground="#161920",
             font=("Arial", 8)
-        ).pack(anchor="w", padx=8)
+        ).pack(
+            anchor="w",
+            padx=8
+        )
 
         self.image_label = tk.Label(
             drop,
@@ -365,13 +461,19 @@ class OverlayMachine:
             fg=MUTED,
             font=("Arial", 8)
         )
-        self.image_label.pack(anchor="w", padx=9, pady=4)
+
+        self.image_label.pack(
+            anchor="w",
+            padx=9,
+            pady=4
+        )
 
         self.canvas = tk.Canvas(
             right,
             bg="#111317",
             highlightthickness=0
         )
+
         self.canvas.pack(
             fill="both",
             expand=True,
@@ -390,7 +492,12 @@ class OverlayMachine:
             activeforeground="white",
             relief="flat",
             font=("Arial", 8, "bold")
-        ).pack(fill="x", padx=12, pady=(5, 0), ipady=5)
+        ).pack(
+            fill="x",
+            padx=12,
+            pady=(5, 0),
+            ipady=5
+        )
 
     def _category_click(self, event, side):
         if not (event.state & 0x0004):
@@ -402,8 +509,10 @@ class OverlayMachine:
 
         for column, lb in enumerate(self.cat_lists):
             offset = column * 10
+
             for index in lb.curselection():
                 absolute = offset + index
+
                 if absolute < len(CATEGORIES):
                     selected.append(absolute)
 
@@ -452,6 +561,7 @@ class OverlayMachine:
 
         if chosen:
             self.bg_color = tuple(int(v) for v in chosen)
+
             self.bg_btn.configure(
                 bg=_hex(self.bg_color),
                 fg="black" if sum(self.bg_color) > 380 else "white"
@@ -490,16 +600,22 @@ class OverlayMachine:
             img_overlay.set_user_image(path)
 
             self.user_path = path
+
             self.image_label.configure(
                 text="Загружено: " + path.split("/")[-1].split("\\")[-1]
             )
 
             self._clear_categories()
+
             image_category = min(19, len(CATEGORIES) - 1)
             self._select_category(image_category)
 
             self._render_static(True)
-            self.status.configure(text="Картинка загружена.")
+
+            self.status.configure(
+                text="Картинка загружена."
+            )
+
         except Exception as exc:
             messagebox.showerror(
                 "Не удалось загрузить изображение",
@@ -518,9 +634,15 @@ class OverlayMachine:
             self.cat_lists[column].selection_set(local_index)
 
     def generate(self):
+        if self.busy:
+            return
+
         self._render_static(True)
 
     def rnd_gen(self):
+        if self.busy:
+            return
+
         self._clear_categories()
 
         if self.user_path:
@@ -531,12 +653,17 @@ class OverlayMachine:
                 available,
                 min(count, len(available))
             )
+
             selected.append(19)
 
         else:
             available = list(range(min(19, len(CATEGORIES))))
             count = random.randint(1, 3)
-            selected = random.sample(available, count)
+
+            selected = random.sample(
+                available,
+                count
+            )
 
         for category in selected:
             self._select_category(category)
@@ -547,7 +674,9 @@ class OverlayMachine:
                 random.randint(25, 255),
                 random.randint(25, 255)
             )
+
             self.colors[i] = rgb
+
             self.col_btns[i].configure(
                 bg=_hex(rgb),
                 fg="black" if sum(rgb) > 380 else "white"
@@ -561,6 +690,9 @@ class OverlayMachine:
             self._render_static(False)
 
     def _render_static(self, new_seed=True):
+        if self.busy:
+            return
+
         if new_seed:
             self.seed = random.randint(1, 999999)
 
@@ -570,7 +702,8 @@ class OverlayMachine:
         w, h, categories, _ = self._get_params()
 
         try:
-            self.frames = []
+            self._close_frames()
+
             self.image = compose_frame(
                 w,
                 h,
@@ -580,12 +713,19 @@ class OverlayMachine:
                 0.5,
                 False
             )
+
             self._show_img(self.image)
+
             self.status.configure(
                 text=f"Готово. Seed: {self.seed}"
             )
+
         except Exception as exc:
-            self.status.configure(text="Ошибка генерации.")
+            self.image = None
+            self.status.configure(
+                text="Ошибка генерации."
+            )
+
             messagebox.showerror(
                 "Ошибка генерации",
                 str(exc)
@@ -598,9 +738,16 @@ class OverlayMachine:
         self.anim_run = False
         self.mode_var.set("anim")
         self.busy = True
-        self.status.configure(text="Создаю превью анимации...")
+
+        self._close_frames()
+
+        self.status.configure(
+            text="Создаю превью анимации..."
+        )
 
         w, h, categories, duration = self._get_params()
+        seed = self.seed
+        colors = list(self.colors)
 
         def worker():
             try:
@@ -608,8 +755,8 @@ class OverlayMachine:
                     max(1, w // 2),
                     max(1, h // 2),
                     categories,
-                    self.seed,
-                    list(self.colors),
+                    seed,
+                    colors,
                     duration
                 )
 
@@ -619,9 +766,11 @@ class OverlayMachine:
                     self.anim_idx = 0
                     self.busy = False
                     self.anim_run = True
+
                     self.status.configure(
                         text=f"Анимация готова: {duration} сек."
                     )
+
                     self._tick()
 
                 self.root.after(0, finish)
@@ -630,7 +779,11 @@ class OverlayMachine:
                 def fail(error=str(exc)):
                     self.busy = False
                     self.anim_run = False
-                    self.status.configure(text="Ошибка анимации.")
+
+                    self.status.configure(
+                        text="Ошибка анимации."
+                    )
+
                     messagebox.showerror(
                         "Ошибка анимации",
                         error
@@ -648,12 +801,26 @@ class OverlayMachine:
             return
 
         try:
-            self._show_img(self.frames[self.anim_idx])
-            self.anim_idx = (self.anim_idx + 1) % len(self.frames)
-            self.root.after(42, self._tick)
+            self._show_img(
+                self.frames[self.anim_idx]
+            )
+
+            self.anim_idx = (
+                self.anim_idx + 1
+            ) % len(self.frames)
+
+            self.root.after(
+                42,
+                self._tick
+            )
+
         except Exception as exc:
             self.anim_run = False
-            self.status.configure(text="Ошибка воспроизведения.")
+
+            self.status.configure(
+                text="Ошибка воспроизведения."
+            )
+
             messagebox.showerror(
                 "Ошибка превью",
                 str(exc)
@@ -674,6 +841,7 @@ class OverlayMachine:
         self.photo = ImageTk.PhotoImage(preview)
 
         self.canvas.delete("all")
+
         self.canvas.create_image(
             cw // 2,
             ch // 2,
@@ -682,10 +850,18 @@ class OverlayMachine:
         )
 
     def save_res(self):
+        if self.busy:
+            messagebox.showinfo(
+                "Подождите",
+                "Дождитесь окончания создания анимации."
+            )
+            return
+
         w, h, categories, duration = self._get_params()
 
         if self.mode_var.get() == "anim":
             path = filedialog.asksaveasfilename(
+                defaultextension=".gif",
                 filetypes=[
                     ("GIF — анимация", "*.gif"),
                     ("MOV — ProRes 4444 alpha", "*.mov"),
@@ -698,7 +874,9 @@ class OverlayMachine:
             if not path:
                 return
 
-            self.status.configure(text="Подготовка HD-экспорта...")
+            self.status.configure(
+                text="Подготовка HD-экспорта..."
+            )
 
             try:
                 run_export_thread(
@@ -709,30 +887,58 @@ class OverlayMachine:
                     duration,
                     path
                 )
+
             except Exception as exc:
                 messagebox.showerror(
                     "Ошибка экспорта",
                     str(exc)
                 )
 
-        elif self.image is not None:
+        else:
             path = filedialog.asksaveasfilename(
                 defaultextension=".png",
-                filetypes=[("PNG", "*.png")]
+                filetypes=[
+                    ("PNG", "*.png")
+                ]
             )
 
             if not path:
                 return
 
             try:
-                self.image.save(path, "PNG")
+                self.anim_run = False
+                self._close_frames()
+
+                self.status.configure(
+                    text="Создаю PNG..."
+                )
+
+                # Создаём актуальное изображение в полном разрешении.
+                self.image = compose_frame(
+                    w,
+                    h,
+                    categories,
+                    self.seed,
+                    self.colors,
+                    0.5,
+                    False
+                )
+
+                self._show_img(self.image)
+                self.image.save(path, format="PNG")
+
                 self.status.configure(
                     text="PNG сохранён."
                 )
+
             except Exception as exc:
                 messagebox.showerror(
                     "Ошибка сохранения",
                     str(exc)
+                )
+
+                self.status.configure(
+                    text="Ошибка сохранения PNG."
                 )
 
 
