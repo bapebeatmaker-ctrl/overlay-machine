@@ -1,6 +1,13 @@
+
 import random
 from PIL import Image
-from textures import draw_corrugated_cardboard, draw_crumpled_paper, draw_film_frames, draw_dust_and_scratches
+
+from textures import (
+    draw_corrugated_cardboard,
+    draw_crumpled_paper,
+    draw_film_frames,
+    draw_dust_and_scratches,
+)
 from paint_fx import draw_paint_and_spray
 from abc_fx import draw_abc_overlay
 from antika_fx import draw_antika_overlay
@@ -16,6 +23,7 @@ from timer_fx import draw_timer_overlay
 from tape_fx import draw_tape_overlay
 from cam_fx import draw_cam_screen
 from img_overlay import render_image_overlay
+
 
 CATEGORIES = [
     "1. АРТ (Маркеры, кисти, валики, аэрозоль)",
@@ -40,37 +48,222 @@ CATEGORIES = [
     "20. Из моей картинки (Без фона)",
 ]
 
-def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
-    rng = random.Random(seed)
-    colors = list(colors_rgb) or [(255, 255, 255)]
-    if cat == 0: return draw_paint_and_spray(w, h, rng, colors, progress, is_anim)
-    if cat == 1: return draw_corrugated_cardboard(w, h, rng, rng.choice(colors), progress, is_anim)
-    if cat == 2: return draw_crumpled_paper(w, h, rng, rng.choice(colors), progress)
-    if cat == 3: return draw_film_frames(w, h, rng, rng.choice(colors), progress)
-    if cat == 4: return draw_dust_and_scratches(w, h, rng, rng.choice(colors), progress)
-    if cat == 5: return draw_abc_overlay(w, h, rng, colors, progress, is_anim)
-    if cat == 6: return draw_antika_overlay(w, h, rng, colors, progress, is_anim)
-    if cat == 7: return draw_cassettes_overlay(w, h, rng, colors, progress, is_anim)
-    if cat == 8: return draw_glitch_overlay(w, h, rng, colors, progress, is_anim)
-    if cat == 9: return draw_wood_overlay(w, h, rng, progress, is_anim)
-    if cat == 10: return draw_grid_overlay(w, h, rng, colors, progress, is_anim)
-    if cat == 11: return draw_matrix_overlay(w, h, rng, colors, progress, is_anim)
-    if cat == 12: return draw_metal_overlay(w, h, rng, colors, progress, is_anim)
-    if cat == 13: return draw_mosaic_overlay(w, h, rng, colors, progress, is_anim)
-    if cat == 14: return draw_rails_overlay(w, h, rng, colors, progress, is_anim)
-    if cat == 15: return draw_timer_overlay(w, h, rng, colors, progress, is_anim)
-    if cat == 16: return draw_tape_overlay(w, h, rng, colors, progress, is_anim)
-    if cat == 17: return draw_cam_screen(w, h, rng, colors, progress, is_anim)
-    if cat == 18:
-        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        for idx, c_i in enumerate(rng.sample([0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17], rng.randint(3, 4))):
-            img = Image.alpha_composite(img, render_single(w, h, c_i, seed + idx * 137, colors, progress, is_anim))
-        return img
-    if cat == 19: return render_image_overlay(w, h, seed, progress)
+
+def _transparent(w, h):
     return Image.new("RGBA", (w, h), (0, 0, 0, 0))
 
-def compose_frame(w, h, cat_indices, seed, colors_rgb, progress=0.5, is_anim=False):
-    base = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+
+def _normalize_colors(colors_rgb):
+    colors = []
+
+    for color in colors_rgb or []:
+        if not isinstance(color, (tuple, list)) or len(color) < 3:
+            continue
+
+        try:
+            rgb = tuple(
+                max(0, min(255, int(value)))
+                for value in color[:3]
+            )
+            colors.append(rgb)
+        except (TypeError, ValueError):
+            continue
+
+    return colors or [(255, 255, 255)]
+
+
+def render_single(
+    w,
+    h,
+    cat,
+    seed,
+    colors_rgb,
+    progress=0.5,
+    is_anim=False,
+):
+    rng = random.Random(seed)
+    colors = _normalize_colors(colors_rgb)
+
+    if cat == 0:
+        result = draw_paint_and_spray(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 1:
+        result = draw_corrugated_cardboard(
+            w, h, rng, rng.choice(colors), progress, is_anim
+        )
+
+    elif cat == 2:
+        result = draw_crumpled_paper(
+            w, h, rng, rng.choice(colors), progress
+        )
+
+    elif cat == 3:
+        result = draw_film_frames(
+            w, h, rng, rng.choice(colors), progress
+        )
+
+    elif cat == 4:
+        result = draw_dust_and_scratches(
+            w, h, rng, rng.choice(colors), progress
+        )
+
+    elif cat == 5:
+        result = draw_abc_overlay(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 6:
+        result = draw_antika_overlay(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 7:
+        result = draw_cassettes_overlay(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 8:
+        result = draw_glitch_overlay(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 9:
+        # Текущая версия wood_fx.py пока не принимает палитру.
+        result = draw_wood_overlay(
+            w, h, rng, progress, is_anim
+        )
+
+    elif cat == 10:
+        result = draw_grid_overlay(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 11:
+        result = draw_matrix_overlay(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 12:
+        result = draw_metal_overlay(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 13:
+        result = draw_mosaic_overlay(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 14:
+        result = draw_rails_overlay(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 15:
+        result = draw_timer_overlay(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 16:
+        result = draw_tape_overlay(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 17:
+        result = draw_cam_screen(
+            w, h, rng, colors, progress, is_anim
+        )
+
+    elif cat == 18:
+        # Случайный микс из 3–4 разных эффектов.
+        # Категории 19 и 20 исключены, чтобы микс
+        # не запускал сам себя и не подменялся картинкой.
+        available = list(range(18))
+        selected = rng.sample(
+            available,
+            rng.randint(3, 4)
+        )
+
+        result = _transparent(w, h)
+
+        for idx, category_index in enumerate(selected):
+            layer = render_single(
+                w,
+                h,
+                category_index,
+                seed + idx * 137,
+                colors,
+                progress,
+                is_anim,
+            )
+
+            if layer.mode != "RGBA":
+                layer = layer.convert("RGBA")
+
+            result = Image.alpha_composite(result, layer)
+
+    elif cat == 19:
+        result = render_image_overlay(
+            w, h, seed, progress
+        )
+
+    else:
+        result = _transparent(w, h)
+
+    if not isinstance(result, Image.Image):
+        raise TypeError(
+            f"Слот {cat + 1}: генератор должен вернуть PIL.Image"
+        )
+
+    if result.size != (w, h):
+        result = result.resize(
+            (w, h),
+            Image.Resampling.LANCZOS
+        )
+
+    if result.mode != "RGBA":
+        result = result.convert("RGBA")
+
+    return result
+
+
+def compose_frame(
+    w,
+    h,
+    cat_indices,
+    seed,
+    colors_rgb,
+    progress=0.5,
+    is_anim=False,
+):
+    """
+    Собирает выбранные слоты в один RGBA-кадр.
+
+    cat_indices — список индексов выбранных категорий.
+    seed — фиксирует композицию между кадрами анимации.
+    progress — положение внутри анимации от 0.0 до 1.0.
+    """
+
+    base = _transparent(w, h)
+
+    if not cat_indices:
+        return base
+
     for idx, cat in enumerate(cat_indices):
-        base = Image.alpha_composite(base, render_single(w, h, cat, seed + idx * 53, colors_rgb, progress, is_anim))
+        if not isinstance(cat, int) or not 0 <= cat < len(CATEGORIES):
+            continue
+
+        layer = render_single(
+            w,
+            h,
+            cat,
+            seed + idx * 53,
+            colors_rgb,
+            progress,
+            is_anim,
+        )
+
+        base = Image.alpha_composite(base, layer)
+
     return base
