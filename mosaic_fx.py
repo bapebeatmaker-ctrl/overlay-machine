@@ -41,7 +41,6 @@ def draw_mosaic_overlay(w, h, rng, colors, progress=0.5, is_anim=False):
     draw = ImageDraw.Draw(img, "RGBA")
 
     if mode in (0, 1):
-        # 1-2. Классические пазлы с ушками (сетка и контуры)
         cols_n = rng.randint(4, 7)
         step = max(80, w // cols_n)
         rows_n = h // step + 1
@@ -58,7 +57,6 @@ def draw_mosaic_overlay(w, h, rng, colors, progress=0.5, is_anim=False):
         return img
 
     elif mode == 2:
-        # 3. Одиночные парящие детали пазла
         for i in range(rng.randint(8, 16)):
             sz = rng.randint(max(90, min(w, h) // 9), max(170, min(w, h) // 5))
             tile = Image.new("RGBA", (int(sz * 1.6), int(sz * 1.6)), (0, 0, 0, 0))
@@ -72,7 +70,6 @@ def draw_mosaic_overlay(w, h, rng, colors, progress=0.5, is_anim=False):
         return img
 
     elif mode == 3:
-        # 4. Витражная мозаика Вороного
         gw, gh = max(140, w // 4), max(140, h // 4)
         n_pts = rng.randint(36, 68)
         px, py = np.array([rng.uniform(0, gw) for _ in range(n_pts)], np.float32), np.array([rng.uniform(0, gh) for _ in range(n_pts)], np.float32)
@@ -84,11 +81,10 @@ def draw_mosaic_overlay(w, h, rng, colors, progress=0.5, is_anim=False):
         nearest, second = order[:, :, 0], order[:, :, 1]
         border = (np.sqrt(np.take_along_axis(dist, second[:, :, None], 2)[:, :, 0]) - np.sqrt(np.take_along_axis(dist, nearest[:, :, None], 2)[:, :, 0])) < 1.35
         rgb, a = np.array(cols, np.uint8)[c_idx[nearest]], alpha_v[nearest].copy()
-        rgb[border], a[border] =, 240
+        rgb[border], a[border] = (18, 20, 24), 240
         return Image.fromarray(np.concatenate([rgb, a[:, :, None]], 2), "RGBA").resize((w, h), Image.Resampling.NEAREST)
 
     elif mode == 4:
-        # 5. Керамическая плитка / пиксельные тайлы с пробелами
         tile = max(42, min(w, h) // rng.randint(12, 20))
         gap = max(4, tile // 9)
         for y in range(0, h, tile):
@@ -99,7 +95,6 @@ def draw_mosaic_overlay(w, h, rng, colors, progress=0.5, is_anim=False):
         return img
 
     else:
-        # 6. Крутящиеся шестерёнки (часовой механизм)
         lw = max(3, min(w, h) // 220)
         for i in range(rng.randint(7, 14)):
             rad = rng.randint(max(45, min(w, h) // 13), max(130, min(w, h) // 5))
