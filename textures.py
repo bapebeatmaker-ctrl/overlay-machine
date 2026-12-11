@@ -4,47 +4,49 @@ from PIL import Image, ImageDraw, ImageFilter
 
 _CC_CACHE, _CP_CACHE = {}, {}
 
-def _cc_rng(rng):
-    if isinstance(rng, np.random.Generator): return rng
-    seed = rng.getrandbits(64) if hasattr(rng, "getrandbits") else abs(hash(rng)) % (2**64)
-    return np.random.default_rng(seed)
+def _cc_sig(rng):
+    if isinstance(rng, np.random.Generator): return str(rng.bit_generator.state)
+    if hasattr(rng, "getstate"): return str(rng.getstate())
+    return str(hash(rng))
 
 def _cc_flute_strip(L, T, base_rgb, phase=0.0, grain_seed=0, teeth=12, tiers=2, antiphase=False):
+    sL, sT = max(int(L * 0.5), 16), max(int(T * 0.5), 12)
     base = np.asarray(base_rgb[:3], np.float32)
     light = float(base @ [0.299, 0.587, 0.114]) > 200
     body = (np.array([214, 216, 222], np.float32) if light else base * 0.72 + np.array([235, 228, 214], np.float32) * 0.28)
-    xx, yy = np.arange(L, dtype=np.float32)[None, :], np.arange(T, dtype=np.float32)[:, None]
-    edge, gr, ar = max(int(T * 0.10), 3), np.random.default_rng(grain_seed), np.arange(L, dtype=np.float32)
-    top = edge + (gr.uniform(0, edge * .9, L).astype(np.float32) + np.sin(ar * .13 + gr.uniform(0, 6)) * edge * .25)[None, :]
-    bot = T - edge - (gr.uniform(0, edge * .9, L).astype(np.float32) + np.sin(ar * .11 + gr.uniform(0, 6)) * edge * .25)[None, :]
+    xx, yy = np.arange(sL, dtype=np.float32)[None, :], np.arange(sT, dtype=np.float32)[:, None]
+    edge, gr, ar = max(int(sT * 0.10), 2), np.random.default_rng(grain_seed), np.arange(sL, dtype=np.float32)
+    top = edge + (gr.uniform(0, edge * .9, sL).astype(np.float32) + np.sin(ar * .26 + gr.uniform(0, 6)) * edge * .25)[None, :]
+    bot = sT - edge - (gr.uniform(0, edge * .9, sL).astype(np.float32) + np.sin(ar * .22 + gr.uniform(0, 6)) * edge * .25)[None, :]
     inside = (yy > top) & (yy < bot)
-    ty = (yy - edge) / ((T - 2 * edge) / tiers)
+    ty = (yy - edge) / ((sT - 2 * edge) / tiers)
     tidx = np.clip(ty.astype(np.int32), 0, tiers - 1)
     local = ty - tidx
-    tri = np.abs(((xx / (L / teeth) + phase + tidx * (0.5 if antiphase else 0.0)) % 1.0) * 2 - 1.0)
-    liner = np.broadcast_to((local < 0.10) | (local > 0.92), (T, L))
+    tri = np.abs(((xx / (sL / teeth) + phase + tidx * (0.5 if antiphase else 0.0)) % 1.0) * 2 - 1.0)
+    liner = np.broadcast_to((local < 0.10) | (local > 0.92), (sT, sL))
     dist = np.abs(local - (0.14 + tri * 0.74))
     rib, cell = dist < 0.085, (dist >= 0.085) & (~liner)
     rib_col = (np.array([246, 244, 238], np.float32) if light else body * 0.35 + np.array([250, 248, 242], np.float32) * 0.65)
     pal = np.stack([body, body * 0.60, rib_col, np.clip(body * 1.06, 0, 255)])
-    idx = np.zeros((T, L), np.uint8); idx[cell], idx[rib], idx[liner] = 1, 2, 3
+    idx = np.zeros((sT, sL), np.uint8); idx[cell], idx[rib], idx[liner] = 1, 2, 3
     rgb = pal[idx] * (1 - (np.clip(1 - dist * 1.6, 0, 1) * 0.2 * cell).astype(np.float32)[..., None])
-    rim = inside & ((yy < top + 3) | (yy > bot - 3))
+    rim = inside & ((yy < top + 2) | (yy > bot - 2))
     rgb[rim] = np.clip(rgb[rim] * 1.12 + 10, 0, 255)
-    rgb[gr.random((T, L), dtype=np.float32) > 0.965] += 38
-    rgb[gr.random((T, L), dtype=np.float32) > 0.975] *= 0.55
-    rgb += (gr.random((T, L, 1), dtype=np.float32) - 0.5) * 11
-    out = np.empty((T, L, 4), np.uint8); out[..., :3], out[..., 3] = np.clip(rgb, 0, 255).astype(np.uint8), inside * 255
-    return Image.fromarray(out, "RGBA")
+    rgb[gr.random((sT, sL), dtype=np.float32) > 0.96] += 38
+    rgb[gr.random((sT, sL), dtype=np.float32) > 0.97] *= 0.55
+    rgb += (gr.random((sT, sL, 1), dtype=np.float32) - 0.5) * 11
+    out = np.empty((sT, sL, 4), np.uint8); out[..., :3], out[..., 3] = np.clip(rgb, 0, 255).astype(np.uint8), inside * 255
+    return Image.fromarray(out, "RGBA").resize((int(L), max(int(T), 24)), Image.Resampling.BILINEAR)
 
 def draw_corrugated_cardboard(w, h, rng, base_rgb, progress=0.5, is_anim=False):
-    r, w, h = _cc_rng(rng), int(w), int(h)
+    w, h, sig = int(w), int(h), _cc_sig(rng)
     img, p = Image.new("RGBA", (w, h), (0, 0, 0, 0)), min(max(float(progress), 0.0), 1.0)
-    key = (id(rng), w, h, tuple(int(v) for v in base_rgb[:3]))
+    key = (sig, w, h, tuple(int(v) for v in base_rgb[:3]))
     plan = _CC_CACHE.get(key)
     if plan is None:
+        r = np.random.default_rng(abs(hash(sig)) % (2**64))
         plan = dict(kind=int(r.integers(0, 5)), teeth=int(r.choice([r.integers(6, 10), r.integers(10, 17), r.integers(20, 31)])), tiers=int(r.integers(2, 4)), anti=bool(r.random() < 0.3), u=r.random(16))
-        if len(_CC_CACHE) > 8: _CC_CACHE.clear()
+        if len(_CC_CACHE) > 16: _CC_CACHE.clear()
         _CC_CACHE[key] = plan
     u, step = plan["u"], int(p * 27) if is_anim else 0
     phase, gseed, diag = step * 0.11, step * 7919 + 13, math.hypot(w, h)
@@ -60,7 +62,7 @@ def draw_corrugated_cardboard(w, h, rng, base_rgb, progress=0.5, is_anim=False):
         for i in range(n): img.alpha_composite(make(w * 1.15, T, off=i * 0.37), (int(-w * 0.075), int(y + i * (T + gap))))
     elif kind == 2:
         ang, T = -35 + 70 * u[0], (0.13 + 0.09 * u[1]) * min(w, h)
-        s = make(diag * 1.2, T).rotate(ang, expand=True, resample=Image.BILINEAR)
+        s = make(diag * 1.2, T).rotate(ang, expand=True, resample=Image.Resampling.BILINEAR)
         img.alpha_composite(s, (int((w - s.width) / 2), int((h - s.height) / 2)))
     elif kind == 3:
         T, cx = (0.14 + 0.10 * u[0]) * w, (0.12, 0.88)[int(u[1] * 2) % 2] * w
@@ -70,7 +72,7 @@ def draw_corrugated_cardboard(w, h, rng, base_rgb, progress=0.5, is_anim=False):
         jr = np.random.default_rng(step * 31 + 7).uniform(0, T * 0.4, 64)
         cut = np.interp(np.arange(a.shape[1]), np.linspace(0, a.shape[1], 64), np.linspace(a.shape[0] * 1.2, -a.shape[0] * 0.2, 64) + jr)
         a[..., 3][np.arange(a.shape[0])[:, None] > cut[None, :]] = 0
-        s = Image.fromarray(a, "RGBA").rotate((20 + 30 * u[2]) if u[3] < 0.5 else -(20 + 30 * u[2]), expand=True, resample=Image.BILINEAR)
+        s = Image.fromarray(a, "RGBA").rotate((20 + 30 * u[2]) if u[3] < 0.5 else -(20 + 30 * u[2]), expand=True, resample=Image.Resampling.BILINEAR)
         corner = int(u[4] * 4) % 4
         img.alpha_composite(s, (int(-s.width // 3 if corner in (0, 2) else w - s.width * 2 // 3), int(-s.height // 3 if corner in (0, 1) else h - s.height * 2 // 3)))
     return img
@@ -158,7 +160,6 @@ def draw_dust_and_scratches(w, h, rng, base_rgb, progress=0.0):
     f_rng = random.Random(base_seed + tick * 7919)
 
     if mode in (0, 2):
-        # 0 = классическая плёнка, 2 = плотная старая 8мм плёнка с высокой частотой вспышек
         specks = f_rng.randint(260, 480) if mode == 2 else f_rng.randint(120, 240)
         for _ in range(specks):
             px, py = f_rng.randint(0, w), f_rng.randint(0, h)
@@ -171,7 +172,6 @@ def draw_dust_and_scratches(w, h, rng, base_rgb, progress=0.0):
             draw.line(pts, fill=(*base_rgb, f_rng.randint(165, 255)), width=f_rng.choice([1, 2]))
 
     if mode in (1, 2):
-        # Крупные волоски/ворсинки в кадровом окне (перескакивают каждые 2-3 кадра)
         h_rng = random.Random(base_seed + (tick // 2) * 3571)
         for _ in range(h_rng.randint(3, 7)):
             cx, cy, ang = h_rng.randint(int(w * 0.1), int(w * 0.9)), h_rng.randint(int(h * 0.1), int(h * 0.9)), h_rng.uniform(0, math.tau)
@@ -181,7 +181,6 @@ def draw_dust_and_scratches(w, h, rng, base_rgb, progress=0.0):
             draw.line(pts, fill=(*base_rgb, h_rng.randint(190, 255)), width=h_rng.choice([2, 3]))
 
     if mode in (0, 3):
-        # Вертикальные бегущие царапины от протяжки плёнки через фильмовый канал
         s_rng = random.Random(base_seed + (tick // 3) * 1009)
         for _ in range(s_rng.randint(6, 15) if mode == 3 else s_rng.randint(3, 8)):
             x = s_rng.randint(0, w) + int(math.sin(progress * math.tau * 3 + s_rng.uniform(0, 6)) * 18)
