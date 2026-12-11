@@ -2,7 +2,7 @@ import math, random
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-_CC_CACHE = {}
+_CC_CACHE, _CP_CACHE = {}, {}
 
 def _cc_rng(rng):
     if isinstance(rng, np.random.Generator): return rng
@@ -14,46 +14,32 @@ def _cc_flute_strip(L, T, base_rgb, phase=0.0, grain_seed=0, teeth=12, tiers=2, 
     light = float(base @ [0.299, 0.587, 0.114]) > 200
     body = (np.array([214, 216, 222], np.float32) if light else base * 0.72 + np.array([235, 228, 214], np.float32) * 0.28)
     xx, yy = np.arange(L, dtype=np.float32)[None, :], np.arange(T, dtype=np.float32)[:, None]
-    edge = max(int(T * 0.10), 3)
-    gr = np.random.default_rng(grain_seed)
-    ar = np.arange(L, dtype=np.float32)
-    jag_t = gr.uniform(0, edge * .9, L).astype(np.float32) + np.sin(ar * .13 + gr.uniform(0, 6)) * edge * .25
-    jag_b = gr.uniform(0, edge * .9, L).astype(np.float32) + np.sin(ar * .11 + gr.uniform(0, 6)) * edge * .25
-    top, bot = edge + jag_t[None, :], T - edge - jag_b[None, :]
+    edge, gr, ar = max(int(T * 0.10), 3), np.random.default_rng(grain_seed), np.arange(L, dtype=np.float32)
+    top = edge + (gr.uniform(0, edge * .9, L).astype(np.float32) + np.sin(ar * .13 + gr.uniform(0, 6)) * edge * .25)[None, :]
+    bot = T - edge - (gr.uniform(0, edge * .9, L).astype(np.float32) + np.sin(ar * .11 + gr.uniform(0, 6)) * edge * .25)[None, :]
     inside = (yy > top) & (yy < bot)
-    tier_h = (T - 2 * edge) / tiers
-    ty = (yy - edge) / tier_h
+    ty = (yy - edge) / ((T - 2 * edge) / tiers)
     tidx = np.clip(ty.astype(np.int32), 0, tiers - 1)
     local = ty - tidx
-    ph = phase + tidx * (0.5 if antiphase else 0.0)
-    tri = np.abs(((xx / (L / teeth) + ph) % 1.0) * 2 - 1.0)
+    tri = np.abs(((xx / (L / teeth) + phase + tidx * (0.5 if antiphase else 0.0)) % 1.0) * 2 - 1.0)
     liner = np.broadcast_to((local < 0.10) | (local > 0.92), (T, L))
     dist = np.abs(local - (0.14 + tri * 0.74))
-    rib = dist < 0.085
-    cell = (~rib) & (~liner)
-    depth = body * 0.60
+    rib, cell = dist < 0.085, (dist >= 0.085) & (~liner)
     rib_col = (np.array([246, 244, 238], np.float32) if light else body * 0.35 + np.array([250, 248, 242], np.float32) * 0.65)
-    liner_col = np.clip(body * 1.06, 0, 255)
-    pal = np.stack([body, depth, rib_col, liner_col])
-    idx = np.zeros((T, L), np.uint8)
-    idx[cell], idx[rib], idx[liner] = 1, 2, 3
-    rgb = pal[idx]
-    shade = (np.clip(1 - dist * 1.6, 0, 1) * 0.2 * cell).astype(np.float32)
-    rgb *= 1 - shade[..., None]
+    pal = np.stack([body, body * 0.60, rib_col, np.clip(body * 1.06, 0, 255)])
+    idx = np.zeros((T, L), np.uint8); idx[cell], idx[rib], idx[liner] = 1, 2, 3
+    rgb = pal[idx] * (1 - (np.clip(1 - dist * 1.6, 0, 1) * 0.2 * cell).astype(np.float32)[..., None])
     rim = inside & ((yy < top + 3) | (yy > bot - 3))
     rgb[rim] = np.clip(rgb[rim] * 1.12 + 10, 0, 255)
-    n1, n2 = gr.random((T, L), dtype=np.float32), gr.random((T, L), dtype=np.float32)
-    rgb[n1 > 0.965] += 38
-    rgb[n2 > 0.975] *= 0.55
+    rgb[gr.random((T, L), dtype=np.float32) > 0.965] += 38
+    rgb[gr.random((T, L), dtype=np.float32) > 0.975] *= 0.55
     rgb += (gr.random((T, L, 1), dtype=np.float32) - 0.5) * 11
-    out = np.empty((T, L, 4), np.uint8)
-    out[..., :3] = np.clip(rgb, 0, 255).astype(np.uint8)
-    out[..., 3] = inside * 255
+    out = np.empty((T, L, 4), np.uint8); out[..., :3], out[..., 3] = np.clip(rgb, 0, 255).astype(np.uint8), inside * 255
     return Image.fromarray(out, "RGBA")
+
 def draw_corrugated_cardboard(w, h, rng, base_rgb, progress=0.5, is_anim=False):
     r, w, h = _cc_rng(rng), int(w), int(h)
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    p = min(max(float(progress), 0.0), 1.0)
+    img, p = Image.new("RGBA", (w, h), (0, 0, 0, 0)), min(max(float(progress), 0.0), 1.0)
     key = (id(rng), w, h, tuple(int(v) for v in base_rgb[:3]))
     plan = _CC_CACHE.get(key)
     if plan is None:
@@ -78,50 +64,79 @@ def draw_corrugated_cardboard(w, h, rng, base_rgb, progress=0.5, is_anim=False):
         img.alpha_composite(s, (int((w - s.width) / 2), int((h - s.height) / 2)))
     elif kind == 3:
         T, cx = (0.14 + 0.10 * u[0]) * w, (0.12, 0.88)[int(u[1] * 2) % 2] * w
-        s = make(h * 1.15, T).rotate(90, expand=True)
-        img.alpha_composite(s, (int(cx - s.width / 2), int(-h * 0.075)))
+        s = make(h * 1.15, T).rotate(90, expand=True); img.alpha_composite(s, (int(cx - s.width / 2), int(-h * 0.075)))
     else:
-        T = (0.16 + 0.10 * u[0]) * min(w, h)
-        s = make(diag * (0.5 + 0.3 * u[1]), T)
-        a = np.asarray(s).copy()
+        T = (0.16 + 0.10 * u[0]) * min(w, h); s = make(diag * (0.5 + 0.3 * u[1]), T); a = np.asarray(s).copy()
         jr = np.random.default_rng(step * 31 + 7).uniform(0, T * 0.4, 64)
         cut = np.interp(np.arange(a.shape[1]), np.linspace(0, a.shape[1], 64), np.linspace(a.shape[0] * 1.2, -a.shape[0] * 0.2, 64) + jr)
         a[..., 3][np.arange(a.shape[0])[:, None] > cut[None, :]] = 0
-        ang = (20 + 30 * u[2]) if u[3] < 0.5 else -(20 + 30 * u[2])
-        s = Image.fromarray(a, "RGBA").rotate(ang, expand=True, resample=Image.BILINEAR)
+        s = Image.fromarray(a, "RGBA").rotate((20 + 30 * u[2]) if u[3] < 0.5 else -(20 + 30 * u[2]), expand=True, resample=Image.BILINEAR)
         corner = int(u[4] * 4) % 4
         img.alpha_composite(s, (int(-s.width // 3 if corner in (0, 2) else w - s.width * 2 // 3), int(-s.height // 3 if corner in (0, 1) else h - s.height * 2 // 3)))
     return img
+def _cp_vnoise(r, gh, gw, cy, cx):
+    cell = r.random((max(int(cy), 2), max(int(cx), 2))).astype(np.float32)
+    return np.asarray(Image.fromarray((cell * 255).astype(np.uint8), "L").resize((gw, gh), Image.BILINEAR), np.float32) / 255.0
+
+def _cp_voronoi(gw, gh, r, n):
+    cw, ch = max(gw // 3, 8), max(gh // 3, 8)
+    pts = r.uniform(0, 1, (n, 2)).astype(np.float32) * np.array([cw, ch], np.float32)
+    yy, xx = np.mgrid[0:ch, 0:cw].astype(np.float32); X, Y = xx.ravel(), yy.ravel()
+    d1 = np.full(ch * cw, 1e9, np.float32); d2 = d1.copy()
+    for i in range(n):
+        dd = (X - pts[i, 0]) ** 2 + (Y - pts[i, 1]) ** 2; m = dd < d1
+        d2, d1 = np.where(m, d1, np.minimum(d2, dd)), np.minimum(d1, dd)
+    edge = np.sqrt(d2) - np.sqrt(d1); edge /= edge.max() + 1e-6
+    return np.asarray(Image.fromarray((edge.reshape(ch, cw) * 255).astype(np.uint8), "L").resize((gw, gh), Image.BILINEAR), np.float32) / 255.0
+
+def _cp_creases(gw, gh, r, n, w_sc=1.0):
+    cw, ch = max(gw // 3, 8), max(gh // 3, 8); yy, xx = np.mgrid[0:ch, 0:cw].astype(np.float32); ridge = np.zeros((ch, cw), np.float32)
+    for _ in range(n):
+        horiz, k = r.random() < .5, int(r.integers(3, 6))
+        xs, ys = (np.linspace(-cw*.1, cw*1.1, k), r.uniform(.1, .9)*ch + r.uniform(-.25, .25, k)*ch) if horiz else (r.uniform(.1, .9)*cw + r.uniform(-.25, .25, k)*cw, np.linspace(-ch*.1, ch*1.1, k))
+        pts, wd, sign, acc = np.stack([xs, ys], 1).astype(np.float32), r.uniform(.008, .02)*min(cw, ch)*w_sc*(3**.5), 1.0 if r.random() < .6 else -1.0, np.zeros((ch, cw), np.float32)
+        for i in range(len(pts) - 1):
+            a, b = pts[i], pts[i + 1]; ab = b - a; tt = np.clip(((xx - a[0])*ab[0] + (yy - a[1])*ab[1]) / (float(ab @ ab) + 1e-6), 0, 1)
+            np.maximum(acc, np.clip(1 - np.hypot(xx - (a[0] + tt*ab[0]), yy - (a[1] + tt*ab[1])) / wd, 0, 1) ** 0.7, out=acc)
+        ridge = np.maximum(ridge, acc) if sign > 0 else np.minimum(ridge, -acc)
+    return np.asarray(Image.fromarray(((ridge * .5 + .5) * 255).astype(np.uint8), "L").resize((gw, gh), Image.BILINEAR), np.float32) / 255.0 * 2 - 1
 
 def draw_crumpled_paper(w, h, rng, color_rgb=(242, 242, 240), progress=0.0):
-    step_seed = int(rng.randint(1, 99999) + int(progress * 8.0) * 7919)
-    r, np_rng = random.Random(step_seed), np.random.default_rng(step_seed)
-    gw, gh = max(14, w // 48), max(14, h // 48)
-    ridge_img = Image.fromarray((np_rng.uniform(0.32, 0.78, (gh, gw)) * 255).astype(np.uint8), "L").resize((w // 2, h // 2), Image.Resampling.BILINEAR)
-    rd, hw, hh = ImageDraw.Draw(ridge_img), w // 2, h // 2
-    for _ in range(r.randint(24, 42)):
-        pts = [(r.randint(-40, hw + 40), r.randint(-40, hh + 40)) for _ in range(r.randint(3, 5))]
-        rd.line(pts, fill=r.randint(220, 255), width=r.randint(3, 7)); rd.line([(x + 4, y + 4) for x, y in pts], fill=r.randint(35, 105), width=r.randint(3, 7))
-    h_arr = np.array(ridge_img.filter(ImageFilter.GaussianBlur(6.5)).resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
-    gy, gx = np.gradient(h_arr)
-    shade = np.clip(0.88 + gx * 9.5 + gy * 7.5 + (h_arr - 0.5) * 0.42 + np_rng.normal(0.0, 0.015, (h, w)), 0.32, 1.22)
-    rgb = np.clip(np.array(color_rgb, dtype=np.float32)[None, None, :] * shade[:, :, None], 0, 255).astype(np.uint8)
-    return Image.fromarray(np.concatenate([rgb, np.full((h, w, 1), 255, dtype=np.uint8)], axis=2), "RGBA")
+    sig = str(rng.bit_generator.state) if isinstance(rng, np.random.Generator) else (str(rng.getstate()) if hasattr(rng, "getstate") else str(hash(rng)))
+    r0 = rng if isinstance(rng, np.random.Generator) else np.random.default_rng(abs(hash(sig)) % (2**64))
+    w, h, step = int(w), int(h), int(min(max(float(progress), 0.0), 1.0) * 24)
+    key = (sig, w, h, tuple(int(v) for v in color_rgb[:3]), step)
+    if key in _CP_CACHE: return _CP_CACHE[key].copy()
+    var, b_seed, light, gw, gh = int(r0.integers(0, 5)), int(r0.integers(0, 2**31)), float(r0.uniform(0, 2 * math.pi)), max(w // 2, 8), max(h // 2, 8)
+    r = np.random.default_rng(b_seed + step * 104729)
+    Hm, sharp = (_cp_voronoi(gw, gh, r, int(r.integers(28, 48))) * .42 + _cp_creases(gw, gh, r, int(r.integers(6, 11)), 1.2 if var != 2 else 2.1) * .58, 0.95 if var != 2 else 0.45)
+    base = np.asarray(color_rgb[:3], np.float32); lum, sat = float(base @ [.299, .587, .114]), float(base.max() - base.min())
+    whiteish = lum > 200 and sat < 28
+    if whiteish: base = np.array([244, 243, 240], np.float32)
+    gy, gx = np.gradient(Hm); k = (0.55 + 0.75 * sharp) / (float(np.percentile(np.hypot(gx[::3, ::3], gy[::3, ::3]), 95)) + 1e-6)
+    nx, ny = -gx * k, -gy * k; lx, ly, lz = math.cos(light), math.sin(light), .7
+    lambert = np.clip((nx * lx + ny * ly + lz) / (np.sqrt(nx*nx + ny*ny + 1.0) * math.sqrt(lx*lx + ly*ly + lz*lz)), 0, 1)
+    shade = .62 + .38 * lambert ** .65; rgb = base[None, None, :] * shade[..., None]
+    spec = np.where(lambert > .55, lambert ** (14 + 22 * sharp) * (.7 * sharp + .35 * (1 - lum / 255)), 0.0)
+    rgb += spec[..., None] * (255 - rgb) * 1.25 + np.clip((.9 - shade) * 2.6, 0, 1)[..., None] * (np.array([-16, -7, 12], np.float32) if whiteish else -base * .25)[None, None, :]
+    rgb += (_cp_vnoise(r, gh, gw, max(gh // 3, 8), max(gw // 2, 4)) - .5)[..., None] * 5
+    res_rgb = np.asarray(Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB").resize((w, h), Image.BILINEAR))
+    res = Image.fromarray(np.concatenate([res_rgb, np.full((h, w, 1), 255, np.uint8)], axis=2), "RGBA")
+    if len(_CP_CACHE) > 48: _CP_CACHE.clear()
+    _CP_CACHE[key] = res; return res.copy()
 
 def draw_film_frames(w, h, rng, base_rgb, progress=0.0):
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0)); draw = ImageDraw.Draw(img, "RGBA")
     mode = rng.randint(0, 4); f_rng = random.Random(rng.randint(1, 99999) + int(progress * 12) * 313)
     jx, jy, dark = f_rng.randint(-4, 4), f_rng.randint(-5, 5), (14, 15, 18, 245)
     if mode in (0, 1):
-        bw, step = max(36, int(w * 0.11)), max(54, h // 14)
-        draw.rectangle([0, 0, bw, h], fill=dark); draw.rectangle([w - bw, 0, w, h], fill=dark)
+        bw, step = max(36, int(w * 0.11)), max(54, h // 14); draw.rectangle([0, 0, bw, h], fill=dark); draw.rectangle([w - bw, 0, w, h], fill=dark)
         sh, hw, hh = int((progress * h * 2.5) % step), int(bw * 0.46), int(step * 0.48)
         for y in range(-step + sh, h + step, step):
             draw.rounded_rectangle([bw // 2 - hw // 2 + jx, y + jy, bw // 2 + hw // 2 + jx, y + hh + jy], radius=6, fill=(245, 245, 242, 235))
             if mode == 1: draw.rounded_rectangle([w - bw // 2 - hw // 2 + jx, y + jy, w - bw // 2 + hw // 2 + jx, y + hh + jy], radius=6, fill=(245, 245, 242, 235))
     elif mode == 2:
-        bh, step = max(44, int(h * 0.09)), max(56, w // 9)
-        draw.rectangle([0, 0, w, bh], fill=dark); draw.rectangle([0, h - bh, w, h], fill=dark)
+        bh, step = max(44, int(h * 0.09)), max(56, w // 9); draw.rectangle([0, 0, w, bh], fill=dark); draw.rectangle([0, h - bh, w, h], fill=dark)
         sh = int((progress * w * 2.2) % step)
         for x in range(-step + sh, w + step, step):
             draw.rounded_rectangle([x + jx, bh // 4, x + int(step * 0.52) + jx, bh * 3 // 4], radius=6, fill=(240, 238, 230, 220))
