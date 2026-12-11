@@ -50,6 +50,7 @@ def _normalize_colors(colors_rgb):
         try: colors.append(tuple(max(0, min(255, int(v))) for v in color[:3]))
         except (TypeError, ValueError): continue
     return colors or [(255, 255, 255)]
+
 def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
     rng = random.Random(seed)
     colors = _normalize_colors(colors_rgb)
@@ -79,7 +80,7 @@ def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
             layer = render_single(w, h, c_idx, seed + idx * 137, colors, progress, is_anim)
             if layer.mode != "RGBA": layer = layer.convert("RGBA")
             result = Image.alpha_composite(result, layer)
-    elif cat == 19: result = render_image_overlay(w, h, seed, progress)
+    elif cat == 19: result = render_image_overlay(w, h, seed, progress, colors)
     else: result = _transparent(w, h)
 
     if not isinstance(result, Image.Image): raise TypeError(f"Слот {cat + 1}: ожидался PIL.Image")
