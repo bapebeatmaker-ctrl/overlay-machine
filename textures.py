@@ -28,7 +28,7 @@ def _cc_flute_strip(L, T, base_rgb, phase=0.0, grain_seed=0, teeth=12, tiers=2, 
     rib, cell = dist < 0.095, (dist >= 0.095) & (~liner)
     rib_col = (np.array([248, 246, 240], np.float32) if light else body * 0.30 + np.array([250, 248, 242], np.float32) * 0.70)
     pal = np.stack([body, body * 0.56, rib_col, np.clip(body * 1.08, 0, 255)])
-    idx = np.zeros((sT, L_s := sL), np.uint8); idx[cell], idx[rib], idx[liner] = 1, 2, 3
+    idx = np.zeros((sT, sL), np.uint8); idx[cell], idx[rib], idx[liner] = 1, 2, 3
     rgb = pal[idx] * (1 - (np.clip(1 - dist * 1.5, 0, 1) * 0.18 * cell).astype(np.float32)[..., None])
     rim = inside & ((yy < top + 2) | (yy > bot - 2))
     rgb[rim] = np.clip(rgb[rim] * 1.10 + 8, 0, 255)
@@ -39,11 +39,9 @@ def _cc_flute_strip(L, T, base_rgb, phase=0.0, grain_seed=0, teeth=12, tiers=2, 
     return Image.fromarray(out, "RGBA").resize((int(L), max(int(T), 24)), Image.Resampling.BILINEAR)
 
 def _torn_cardboard_patch(w, h, base_rgb, phase, grain_seed, u):
-    # Классический многоугольный кусок картона с рваными краями и открытой гофрой (как на твоём скрине!)
     pw, ph = int(w * (0.48 + 0.34 * u[0])), int(h * (0.34 + 0.32 * u[1]))
     strip = _cc_flute_strip(pw, ph, base_rgb, phase=phase, grain_seed=grain_seed, teeth=8 + int(u[2] * 12), tiers=2 + int(u[3] * 2), antiphase=(u[4] > 0.5))
     mask = Image.new("L", (pw, ph), 0)
-    md = ImageDraw.Draw(mask)
     r = random.Random(int(u[5] * 99999))
     pts = [
         (r.randint(0, int(pw * 0.16)), r.randint(0, int(ph * 0.22))),
@@ -55,8 +53,7 @@ def _torn_cardboard_patch(w, h, base_rgb, phase, grain_seed, u):
         (r.randint(0, int(pw * 0.18)), r.randint(int(ph * 0.76), ph)),
         (r.randint(0, int(pw * 0.12)), int(ph * 0.5)),
     ]
-    md.polygon(pts, fill=255)
-    # Светлая бумажная обводка среза по периметру куска
+    ImageDraw.Draw(mask).polygon(pts, fill=255)
     bevel = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
     ImageDraw.Draw(bevel, "RGBA").polygon(pts, outline=(245, 242, 235, 210), width=max(3, min(pw, ph) // 45))
     strip.putalpha(mask)
@@ -78,7 +75,6 @@ def draw_corrugated_cardboard(w, h, rng, base_rgb, progress=0.5, is_anim=False):
         return _cc_flute_strip(int(L), max(int(T), 24), base_rgb, phase=phase + off, grain_seed=gseed + int(off * 1000), teeth=plan["teeth"], tiers=plan["tiers"], antiphase=plan["anti"])
     kind = plan["kind"]
     if kind in (0, 1):
-        # Наш любимый рваный многоугольный кусок картона (1 или 2 куска с открытой гофрой!)
         cnt = 1 if kind == 0 else 2
         for i in range(cnt):
             patch = _torn_cardboard_patch(w, h, base_rgb, phase + i * 0.4, gseed + i * 97, np.roll(u, i * 3))
@@ -109,12 +105,13 @@ def draw_corrugated_cardboard(w, h, rng, base_rgb, progress=0.5, is_anim=False):
         corner = int(u[4] * 4) % 4
         img.alpha_composite(s, (int(-s.width // 3 if corner in (0, 2) else w - s.width * 2 // 3), int(-s.height // 3 if corner in (0, 1) else h - s.height * 2 // 3)))
     return img
+
 def _cp_vnoise(r, gh, gw, cy, cx):
     cell = r.random((max(int(cy), 2), max(int(cx), 2))).astype(np.float32)
     return np.asarray(Image.fromarray((cell * 255).astype(np.uint8), "L").resize((gw, gh), Image.BILINEAR), np.float32) / 255.0
 
 def _cp_voronoi(gw, gh, r, n):
-    cw, ch = max(gw // 2, 16), max(gh // 2, 16)
+    cw, ch = max(gw // 3, 8), max(gh // 3, 8)
     pts = r.uniform(0, 1, (n, 2)).astype(np.float32) * np.array([cw, ch], np.float32)
     yy, xx = np.mgrid[0:ch, 0:cw].astype(np.float32); X, Y = xx.ravel(), yy.ravel()
     d1 = np.full(ch * cw, 1e9, np.float32); d2 = d1.copy()
@@ -124,17 +121,52 @@ def _cp_voronoi(gw, gh, r, n):
     edge = np.sqrt(d2) - np.sqrt(d1); edge /= edge.max() + 1e-6
     return np.asarray(Image.fromarray((edge.reshape(ch, cw) * 255).astype(np.uint8), "L").resize((gw, gh), Image.BILINEAR), np.float32) / 255.0
 
-def _cp_creases(gw, gh, r, n, w_sc=1.0):
-    cw, ch = max(gw // 2, 16), max(gh // 2, 16); yy, xx = np.mgrid[0:ch, 0:cw].astype(np.float32); ridge = np.zeros((ch, cw), np.float32)
+def _cp_creases(gw, gh, r, n, width_scale=1.0):
+    cw, ch = max(gw // 3, 8), max(gh // 3, 8)
+    yy, xx = np.mgrid[0:ch, 0:cw].astype(np.float32); ridge = np.zeros((ch, cw), np.float32)
     for _ in range(n):
-        horiz, k = r.random() < .5, int(r.integers(4, 8))
-        xs, ys = (np.linspace(-cw*.1, cw*1.1, k), r.uniform(.05, .95)*ch + r.uniform(-.25, .25, k)*ch) if horiz else (r.uniform(.05, .95)*cw + r.uniform(-.25, .25, k)*cw, np.linspace(-ch*.1, ch*1.1, k))
-        pts, wd, sign, acc = np.stack([xs, ys], 1).astype(np.float32), r.uniform(.005, .014)*min(cw, ch)*w_sc*(2**.5), 1.0 if r.random() < .55 else -1.0, np.zeros((ch, cw), np.float32)
+        horiz, k = r.random() < .5, int(r.integers(3, 6))
+        xs, ys = (np.linspace(-cw * .1, cw * 1.1, k), r.uniform(.1, .9) * ch + r.uniform(-.25, .25, k) * ch) if horiz else (r.uniform(.1, .9) * cw + r.uniform(-.25, .25, k) * cw, np.linspace(-ch * .1, ch * 1.1, k))
+        pts, wd, sign, acc = np.stack([xs, ys], 1).astype(np.float32), r.uniform(.008, .02) * min(cw, ch) * width_scale * (3 ** .5), 1.0 if r.random() < .6 else -1.0, np.zeros((ch, cw), np.float32)
         for i in range(len(pts) - 1):
-            a, b = pts[i], pts[i + 1]; ab = b - a; tt = np.clip(((xx - a[0])*ab[0] + (yy - a[1])*ab[1]) / (float(ab @ ab) + 1e-6), 0, 1)
-            np.maximum(acc, np.clip(1 - np.hypot(xx - (a[0] + tt*ab[0]), yy - (a[1] + tt*ab[1])) / wd, 0, 1) ** 0.65, out=acc)
+            a, b = pts[i], pts[i + 1]; ab = b - a
+            tt = np.clip(((xx - a[0]) * ab[0] + (yy - a[1]) * ab[1]) / (float(ab @ ab) + 1e-6), 0, 1)
+            np.maximum(acc, np.clip(1 - np.hypot(xx - (a[0] + tt * ab[0]), yy - (a[1] + tt * ab[1])) / wd, 0, 1) ** 0.7, out=acc)
         ridge = np.maximum(ridge, acc) if sign > 0 else np.minimum(ridge, -acc)
     return np.asarray(Image.fromarray(((ridge * .5 + .5) * 255).astype(np.uint8), "L").resize((gw, gh), Image.BILINEAR), np.float32) / 255.0 * 2 - 1
+def _cp_height(gw, gh, r, variant):
+    if variant == 0:
+        Hm, sharp = _cp_voronoi(gw, gh, r, int(r.integers(25, 40))) * .35 + _cp_creases(gw, gh, r, int(r.integers(5, 9)), 1.3) * .65, 1.0
+    elif variant == 1:
+        Hm, sharp = _cp_voronoi(gw, gh, r, int(r.integers(40, 56))) * .3 + _cp_voronoi(gw, gh, r, int(r.integers(25, 40))) * .25 + _cp_creases(gw, gh, r, int(r.integers(8, 13)), 1.0) * .45, .9
+    elif variant == 2:
+        Hm, sharp = _cp_vnoise(r, gh, gw, 5, 5) * .4 + _cp_vnoise(r, gh, gw, 10, 10) * .2 + _cp_creases(gw, gh, r, int(r.integers(5, 8)), 2.2) * .4, .45
+    elif variant == 3:
+        yy, xx = np.mgrid[0:gh, 0:gw].astype(np.float32); Hm = np.zeros((gh, gw), np.float32); nfold = int(r.choice([2, 3]))
+        for i in range(1, nfold + 1):
+            for axis in (0, 1):
+                pos, coord, wd = (i / (nfold + 1)) * (gw if axis == 0 else gh), xx if axis == 0 else yy, min(gw, gh) * .012
+                Hm = np.maximum(Hm, (np.clip(1 - np.abs(coord - pos) / wd, 0, 1) ** .6) * (1 if (i + axis) % 2 else -.8))
+        Hm, sharp = Hm * .7 + _cp_voronoi(gw, gh, r, 30) * .18 + _cp_vnoise(r, gh, gw, 7, 7) * .12, .85
+    else:
+        Hm, sharp = _cp_voronoi(gw, gh, r, int(r.integers(25, 40))) * .3 + _cp_creases(gw, gh, r, int(r.integers(6, 10)), 1.6) * .5 + _cp_vnoise(r, gh, gw, 6, 6) * .2, .6
+    return Hm.astype(np.float32), sharp
+
+def _cp_shade(Hm, color_rgb, light_angle, sharp, r, gh, gw):
+    base = np.asarray(color_rgb[:3], np.float32); lum, sat = float(base @ [.299, .587, .114]), float(base.max() - base.min())
+    whiteish = lum > 200 and sat < 28
+    if whiteish: base = np.array([244, 243, 240], np.float32)
+    gy, gx = np.gradient(Hm); g95 = float(np.percentile(np.hypot(gx[::3, ::3], gy[::3, ::3]), 95)) + 1e-6
+    k = (0.55 + 0.75 * sharp) / g95; nx, ny = -gx * k, -gy * k; lx, ly, lz = math.cos(light_angle), math.sin(light_angle), .7
+    lambert = np.clip((nx * lx + ny * ly + lz) / (np.sqrt(nx * nx + ny * ny + 1.0) * math.sqrt(lx * lx + ly * ly + lz * lz)), 0, 1)
+    shade = .62 + .38 * lambert ** .65; rgb = base[None, None, :] * shade[..., None]
+    hi = lambert > .55; spec = np.zeros_like(lambert)
+    spec[hi] = lambert[hi] ** (14 + 22 * sharp) * (.7 * sharp + .35 * (1 - lum / 255))
+    rgb += spec[..., None] * (255 - rgb) * 1.25
+    shadow = np.clip((.9 - shade) * 2.6, 0, 1)
+    tint = (np.array([-16, -7, 12], np.float32) if r.random() < .5 else np.array([12, 4, -12], np.float32)) if whiteish else -base * .25
+    rgb += shadow[..., None] * tint[None, None, :] + (_cp_vnoise(r, gh, gw, max(gh // 3, 8), max(gw // 2, 4)) - .5)[..., None] * 5
+    return np.clip(rgb, 0, 255).astype(np.uint8)
 
 def draw_crumpled_paper(w, h, rng, color_rgb=(242, 242, 240), progress=0.0):
     sig = _cc_sig(rng)
@@ -142,27 +174,15 @@ def draw_crumpled_paper(w, h, rng, color_rgb=(242, 242, 240), progress=0.0):
     w, h, step = int(w), int(h), int(min(max(float(progress), 0.0), 1.0) * 24)
     key = (sig, w, h, tuple(int(v) for v in color_rgb[:3]), step)
     if key in _CP_CACHE: return _CP_CACHE[key].copy()
-    var, b_seed, light, gw, gh = int(r0.integers(0, 5)), int(r0.integers(0, 2**31)), float(r0.uniform(0, 2 * math.pi)), max(w // 2, 16), max(h // 2, 16)
-    r = np.random.default_rng(b_seed + step * 104729)
-    v_macro = _cp_voronoi(gw, gh, r, int(r.integers(45, 75)))
-    v_micro = _cp_voronoi(gw, gh, r, int(r.integers(110, 160)))
-    creases = _cp_creases(gw, gh, r, int(r.integers(14, 24)), 0.85 if var != 2 else 1.5)
-    Hm = v_macro * 0.34 + v_micro * 0.24 + creases * 0.42
-    sharp = 1.15 if var != 2 else 0.65
-    base = np.asarray(color_rgb[:3], np.float32); lum, sat = float(base @ [.299, .587, .114]), float(base.max() - base.min())
-    whiteish = lum > 200 and sat < 28
-    if whiteish: base = np.array([244, 243, 240], np.float32)
-    gy, gx = np.gradient(Hm); k = (0.75 + 0.95 * sharp) / (float(np.percentile(np.hypot(gx[::3, ::3], gy[::3, ::3]), 95)) + 1e-6)
-    nx, ny = -gx * k, -gy * k; lx, ly, lz = math.cos(light), math.sin(light), .62
-    lambert = np.clip((nx * lx + ny * ly + lz) / (np.sqrt(nx*nx + ny*ny + 1.0) * math.sqrt(lx*lx + ly*ly + lz*lz)), 0, 1)
-    shade = .54 + .46 * lambert ** .72; rgb = base[None, None, :] * shade[..., None]
-    spec = np.where(lambert > .58, lambert ** (16 + 24 * sharp) * (.85 * sharp + .35 * (1 - lum / 255)), 0.0)
-    rgb += spec[..., None] * (255 - rgb) * 1.35 + np.clip((.88 - shade) * 2.8, 0, 1)[..., None] * (np.array([-18, -8, 14], np.float32) if whiteish else -base * .28)[None, None, :]
-    rgb += (_cp_vnoise(r, gh, gw, max(gh // 2, 16), max(gw // 2, 16)) - .5)[..., None] * 7
-    res_rgb = np.asarray(Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB").resize((w, h), Image.BILINEAR))
+    variant, base_seed, light, gw, gh = int(r0.integers(0, 5)), int(r0.integers(0, 2**31)), float(r0.uniform(0, 2 * math.pi)), max(w // 2, 8), max(h // 2, 8)
+    r = np.random.default_rng(base_seed + step * 7919)
+    Hm, sharp = _cp_height(gw, gh, r, variant)
+    rgb = _cp_shade(Hm, color_rgb, light, sharp, r, gh, gw)
+    res_rgb = np.asarray(Image.fromarray(rgb, "RGB").resize((w, h), Image.BILINEAR))
     res = Image.fromarray(np.concatenate([res_rgb, np.full((h, w, 1), 255, np.uint8)], axis=2), "RGBA")
     if len(_CP_CACHE) > 48: _CP_CACHE.clear()
-    _CP_CACHE[key] = res; return res.copy()
+    _CP_CACHE[key] = res
+    return res.copy()
 
 def draw_film_frames(w, h, rng, base_rgb, progress=0.0):
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0)); draw = ImageDraw.Draw(img, "RGBA")
