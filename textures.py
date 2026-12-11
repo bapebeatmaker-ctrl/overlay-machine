@@ -152,16 +152,42 @@ def draw_film_frames(w, h, rng, base_rgb, progress=0.0):
 
 def draw_dust_and_scratches(w, h, rng, base_rgb, progress=0.0):
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0)); draw = ImageDraw.Draw(img, "RGBA")
-    f_rng = random.Random(rng.randint(1, 99999) + int(progress * 72) * 1009)
-    for _ in range(f_rng.randint(140, 320)):
-        px, py, r = f_rng.randint(0, w), f_rng.randint(0, h), f_rng.choice([1, 2, 2, 3, 5])
-        draw.ellipse([px - r, py - r, px + r, py + r], fill=(*base_rgb, f_rng.randint(130, 255)))
-    for _ in range(f_rng.randint(7, 16)):
-        cx, cy, ang, pts = f_rng.randint(0, w), f_rng.randint(0, h), f_rng.uniform(0, math.tau), []
-        for _ in range(f_rng.randint(6, 13)):
-            ang += f_rng.uniform(-0.9, 0.9); cx += math.cos(ang) * f_rng.randint(8, 22); cy += math.sin(ang) * f_rng.randint(8, 22); pts.append((int(cx), int(cy)))
-        draw.line(pts, fill=(*base_rgb, f_rng.randint(160, 255)), width=f_rng.choice([1, 2, 3]))
-    for _ in range(f_rng.randint(4, 11)):
-        x = f_rng.randint(0, w)
-        draw.line([(x + f_rng.randint(-5, 5), y) for y in range(0, h + 40, 45)], fill=(*base_rgb, f_rng.randint(150, 255)), width=f_rng.choice([1, 2, 3]))
+    base_seed = rng.randint(1, 999999)
+    mode = rng.randint(0, 3)
+    tick = int(progress * 72)
+    f_rng = random.Random(base_seed + tick * 7919)
+
+    if mode in (0, 2):
+        # 0 = классическая плёнка, 2 = плотная старая 8мм плёнка с высокой частотой вспышек
+        specks = f_rng.randint(260, 480) if mode == 2 else f_rng.randint(120, 240)
+        for _ in range(specks):
+            px, py = f_rng.randint(0, w), f_rng.randint(0, h)
+            r = f_rng.choice([1, 1, 2, 3, 4])
+            draw.ellipse([px - r, py - r, px + r, py + r], fill=(*base_rgb, f_rng.randint(140, 255)))
+        for _ in range(f_rng.randint(8, 18)):
+            cx, cy, ang, pts = f_rng.randint(0, w), f_rng.randint(0, h), f_rng.uniform(0, math.tau), []
+            for _ in range(f_rng.randint(5, 11)):
+                ang += f_rng.uniform(-0.8, 0.8); cx += math.cos(ang) * f_rng.randint(6, 18); cy += math.sin(ang) * f_rng.randint(6, 18); pts.append((int(cx), int(cy)))
+            draw.line(pts, fill=(*base_rgb, f_rng.randint(165, 255)), width=f_rng.choice([1, 2]))
+
+    if mode in (1, 2):
+        # Крупные волоски/ворсинки в кадровом окне (перескакивают каждые 2-3 кадра)
+        h_rng = random.Random(base_seed + (tick // 2) * 3571)
+        for _ in range(h_rng.randint(3, 7)):
+            cx, cy, ang = h_rng.randint(int(w * 0.1), int(w * 0.9)), h_rng.randint(int(h * 0.1), int(h * 0.9)), h_rng.uniform(0, math.tau)
+            pts = [(cx, cy)]
+            for _ in range(h_rng.randint(8, 16)):
+                ang += h_rng.uniform(-0.65, 0.65); cx += math.cos(ang) * h_rng.randint(12, 26); cy += math.sin(ang) * h_rng.randint(12, 26); pts.append((int(cx), int(cy)))
+            draw.line(pts, fill=(*base_rgb, h_rng.randint(190, 255)), width=h_rng.choice([2, 3]))
+
+    if mode in (0, 3):
+        # Вертикальные бегущие царапины от протяжки плёнки через фильмовый канал
+        s_rng = random.Random(base_seed + (tick // 3) * 1009)
+        for _ in range(s_rng.randint(6, 15) if mode == 3 else s_rng.randint(3, 8)):
+            x = s_rng.randint(0, w) + int(math.sin(progress * math.tau * 3 + s_rng.uniform(0, 6)) * 18)
+            y_start = s_rng.randint(0, h // 2) if s_rng.random() > 0.5 else 0
+            y_end = s_rng.randint(h // 2, h) if s_rng.random() > 0.5 else h
+            pts = [(x + f_rng.randint(-3, 3), y) for y in range(y_start, y_end + 40, 40)]
+            if len(pts) > 1:
+                draw.line(pts, fill=(*base_rgb, f_rng.randint(155, 255)), width=s_rng.choice([1, 2, 3]))
     return img
