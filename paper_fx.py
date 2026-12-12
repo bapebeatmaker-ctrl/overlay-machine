@@ -1,13 +1,13 @@
-"""Реалистичные фактуры бумаги для слота 3. Без полигональных фасеток и картона."""
+"""Быстрая реалистичная фактура мятой бумаги для слота 3."""
 import hashlib
 import math
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 _CACHE = {}
 
 
-def _make_rng(rng):
+def _rng_from(rng):
     if isinstance(rng, np.random.Generator):
         state = repr(rng.bit_generator.state)
     elif hasattr(rng, "getstate"):
@@ -18,136 +18,149 @@ def _make_rng(rng):
     return np.random.default_rng(int.from_bytes(digest, "big")), state
 
 
-def _noise(r, w, h, cells_x, cells_y, blur=0):
-    """Мягкий многомасштабный шум без ячеек и геометрических границ."""
-    small = r.normal(127, 34, (max(2, cells_y), max(2, cells_x)))
-    small = np.clip(small, 0, 255).astype(np.uint8)
-    im = Image.fromarray(small, "L").resize((w, h), Image.Resampling.BICUBIC)
+def _cloud_noise(r, size, cells, blur=0):
+    """Плавная неоднородность тона; маленькое поле быстро растягивается."""
+    w, h = size
+    cw, ch = max(2, int(cells[0])), max(2, int(cells[1]))
+    a = r.normal(127, 28, (ch, cw)).clip(0, 255).astype(np.uint8)
+    im = Image.fromarray(a, "L").resize((w, h), Image.Resampling.BICUBIC)
     if blur:
         im = im.filter(ImageFilter.GaussianBlur(blur))
-    return (np.asarray(im, dtype=np.float32) - 127.5) / 34.0
+    return (np.asarray(im, dtype=np.float32) - 127.0) / 28.0
 
 
-def _fibres(r, w, h, strength=1.0):
-    """Тонкие вытянутые волокна, ориентированные преимущественно в одном направлении."""
-    raw = r.normal(127, 24, (max(2, h // 3), max(2, w // 90)))
-    raw = np.clip(raw, 0, 255).astype(np.uint8)
-    im = Image.fromarray(raw, "L").resize((w, h), Image.Resampling.BICUBIC)
-    im = im.filter(ImageFilter.GaussianBlur(radius=0.45))
-    return ((np.asarray(im, dtype=np.float32) - 127.5) / 24.0) * strength
-
-
-def _crease_map(r, w, h, count, strength=1.0, mostly_straight=False):
-    """Мягкие настоящие заломы: плавные линии с широкой светлой и теневой стороной."""
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    field = np.zeros((h, w), dtype=np.float32)
+def _crease_layer(r, size, style):
+    """Реальные мягкие складки: парные светлая и теневая стороны."""
+    w, h = size
+    shadow = Image.new("L", (w, h), 0)
+    light = Image.new("L", (w, h), 0)
+    ds, dl = ImageDraw.Draw(shadow), ImageDraw.Draw(light)
     scale = min(w, h)
+    if style == 0:
+        count, width_range = 5, (1, 2)
+    elif style == 1:
+        count, width_range = 25, (2, 4)
+    elif style == 2:
+        count, width_range = 17, (1, 3)
+    elif style == 3:
+        count, width_range = 9, (2, 3)
+    else:
+        count, width_range = 12, (1, 3)
+
     for _ in range(count):
-        horizontal = bool(r.random() < 0.5)
-        if horizontal:
-            start = np.array([r.uniform(-0.1*w, 0.1*w), r.uniform(0.08*h, 0.92*h)])
-            end = np.array([r.uniform(0.9*w, 1.1*w), start[1] + r.uniform(-0.22, 0.22)*h])
-        else:
-            start = np.array([r.uniform(0.08*w, 0.92*w), r.uniform(-0.1*h, 0.1*h)])
-            end = np.array([start[0] + r.uniform(-0.22, 0.22)*w, r.uniform(0.9*h, 1.1*h)])
-        bend = 0.0 if mostly_straight else r.uniform(-0.10, 0.10) * scale
-        t = np.linspace(0.0, 1.0, 7, dtype=np.float32)
-        pts = start[None, :] + (end-start)[None, :] * t[:, None]
-        pts[:, 0] += np.sin(t * math.pi) * bend
-        pts[:, 1] += np.sin(t * math.pi) * bend * (1 if horizontal else -1)
-        width = r.uniform(0.0025, 0.009) * scale
-        sign = -1.0 if r.random() < 0.5 else 1.0
-        for a, b in zip(pts[:-1], pts[1:]):
-            vx, vy = b[0]-a[0], b[1]-a[1]
-            denom = vx*vx + vy*vy + 1e-6
-            t0 = np.clip(((xx-a[0])*vx + (yy-a[1])*vy)/denom, 0.0, 1.0)
-            dx = xx-(a[0]+t0*vx)
-            dy = yy-(a[1]+t0*vy)
-            dist = np.sqrt(dx*dx + dy*dy)
-            ridge = np.exp(-(dist*dist)/(2*width*width))
-            shoulder = np.exp(-((dist-width*2.2)**2)/(2*(width*1.35)**2))
-            field += sign * (ridge - shoulder*0.52) * strength * 0.12
-    return field
+        x0 = int(r.uniform(-0.08*w, 0.18*w))
+        y0 = int(r.uniform(0.05*h, 0.95*h))
+        x1 = int(r.uniform(0.82*w, 1.08*w))
+        y1 = int(np.clip(y0 + r.uniform(-0.35, 0.35)*h, -0.08*h, 1.08*h))
+        bend = r.uniform(-0.13, 0.13) * scale
+        pts = []
+        for j in range(9):
+            t = j / 8.0
+            x = x0 + (x1-x0)*t
+            y = y0 + (y1-y0)*t + math.sin(math.pi*t)*bend
+            pts.append((int(x), int(y)))
+        width = int(r.integers(width_range[0], width_range[1] + 1))
+        # Тень и узкий блик рядом дают объём, а не нарисованную чёрную линию.
+        ds.line(pts, fill=int(r.integers(28, 62)), width=width*3, joint="curve")
+        offset = int(r.choice([-1, 1])) * max(1, width)
+        highlight_pts = [(x, y + offset) for x, y in pts]
+        dl.line(highlight_pts, fill=int(r.integers(22, 48)), width=width, joint="curve")
+
+    shadow = shadow.filter(ImageFilter.GaussianBlur(max(1.0, scale / 520)))
+    light = light.filter(ImageFilter.GaussianBlur(max(0.7, scale / 900)))
+    return (np.asarray(shadow, dtype=np.float32) / 255.0,
+            np.asarray(light, dtype=np.float32) / 255.0)
 
 
-def _surface(r, w, h, variant):
-    """Высота поверхности для пяти видов бумаги. Никаких Voronoi/полигонов."""
-    broad = _noise(r, w, h, max(3, w//150), max(3, h//150), blur=1.2)
-    medium = _noise(r, w, h, max(5, w//65), max(5, h//65), blur=0.55)
-    fine = _noise(r, w, h, max(12, w//22), max(12, h//22), blur=0.2)
-    if variant == 0:  # плотный ватман: почти ровный, мелкозернистый
-        height = broad*0.018 + medium*0.025 + fine*0.012
-        height += _crease_map(r, w, h, 2, 0.35, True)
-        fibre_strength, grain = 0.85, 2.2
-    elif variant == 1:  # скомканный крафт: округлые складки и заломы
-        height = broad*0.12 + medium*0.075 + fine*0.018
-        height += _crease_map(r, w, h, int(r.integers(13, 20)), 1.0)
-        fibre_strength, grain = 1.3, 4.0
-    elif variant == 2:  # тонкая тишью: нежные частые морщинки
-        height = broad*0.045 + medium*0.055 + fine*0.025
-        height += _crease_map(r, w, h, int(r.integers(10, 16)), 0.55)
-        fibre_strength, grain = 0.65, 1.7
-    elif variant == 3:  # лист со складками: заметные прямые линии сгиба
-        height = broad*0.035 + medium*0.035 + fine*0.015
-        height += _crease_map(r, w, h, int(r.integers(4, 7)), 1.25, True)
-        height += _crease_map(r, w, h, 5, 0.35)
-        fibre_strength, grain = 0.9, 2.5
-    else:  # старый пергамент: мягкая неоднородность и волокна
-        height = broad*0.10 + medium*0.045 + fine*0.025
-        height += _crease_map(r, w, h, int(r.integers(5, 9)), 0.55)
-        fibre_strength, grain = 1.5, 5.0
-    return height.astype(np.float32), fibre_strength, grain, broad
+def _render_paper(r, w, h, color, style):
+    # Ограничиваем рабочий размер: даже 1080x1920 не требует тяжёлых
+    # покадровых циклов по каждому пикселю.
+    max_side = 720
+    factor = min(1.0, max_side / float(max(w, h)))
+    sw, sh = max(96, int(w * factor)), max(96, int(h * factor))
+    size = (sw, sh)
 
+    broad = _cloud_noise(r, size, (max(4, sw//90), max(4, sh//90)), 2.0)
+    medium = _cloud_noise(r, size, (max(8, sw//28), max(8, sh//28)), 0.8)
+    fine = _cloud_noise(r, size, (max(20, sw//5), max(20, sh//5)), 0.15)
 
-def _render(height, color, r, fibre_strength, grain, broad):
-    h, w = height.shape
+    if style == 0:       # плотный лист, слегка помятый
+        relief = broad*0.035 + medium*0.025 + fine*0.006
+        crease_strength, grain = 0.45, 1.25
+    elif style == 1:     # скомканный крафт
+        relief = broad*0.15 + medium*0.075 + fine*0.018
+        crease_strength, grain = 1.15, 2.3
+    elif style == 2:     # тонкая мятая бумага
+        relief = broad*0.065 + medium*0.055 + fine*0.014
+        crease_strength, grain = 0.8, 1.6
+    elif style == 3:     # лист со сгибами
+        relief = broad*0.045 + medium*0.035 + fine*0.009
+        crease_strength, grain = 0.95, 1.5
+    else:                # старая волокнистая бумага
+        relief = broad*0.12 + medium*0.06 + fine*0.022
+        crease_strength, grain = 0.7, 2.0
+
+    shadow, highlight = _crease_layer(r, size, style)
+    # Направленный свет по рельефу: крупные мягкие перепады + складки.
+    gy, gx = np.gradient(relief)
+    norm = np.percentile(np.sqrt(gx[::3, ::3]**2 + gy[::3, ::3]**2), 96) + 1e-5
+    angle = r.uniform(0, math.tau)
+    shade = (-(gx*math.cos(angle) + gy*math.sin(angle)) / (norm*2.2))
+    shade = np.clip(shade, -0.22, 0.22)
+    shade -= shadow * (0.18 * crease_strength)
+    shade += highlight * (0.12 * crease_strength)
+
     base = np.asarray(color[:3], dtype=np.float32)
-    if base.max()-base.min() < 28 and float(base.mean()) > 195:
-        base = np.array([244, 243, 239], dtype=np.float32)
+    if float(base.mean()) > 205 and float(base.max()-base.min()) < 35:
+        base = np.array([241.0, 238.0, 229.0], dtype=np.float32)
+    rgb = base[None, None, :] * (1.0 + shade[..., None])
+    grain_field = r.normal(0.0, grain, (sh, sw)).astype(np.float32)
+    rgb += (broad*1.1 + medium*0.55 + fine*0.28 + grain_field)[..., None]
+    # Очень лёгкий тёплый бумажный подтон без жёлтой заливки.
+    warmth = r.uniform(0.0, 1.8)
+    rgb[..., 0] += warmth
+    rgb[..., 2] -= warmth * 0.65
 
-    gy, gx = np.gradient(height)
-    magnitude = np.percentile(np.sqrt(gx[::4, ::4]**2 + gy[::4, ::4]**2), 97) + 1e-7
-    nx, ny = -gx/(magnitude*1.8), -gy/(magnitude*1.8)
-    light_angle = r.uniform(0, 2*math.pi)
-    lx, ly = math.cos(light_angle), math.sin(light_angle)
-    lambert = np.clip((nx*lx + ny*ly + 1.15)/np.sqrt(nx*nx+ny*ny+1.15**2), 0, 1)
-    illumination = 0.78 + 0.22*lambert
-    rgb = base[None, None, :] * illumination[..., None]
+    # Микроволокна рисуются редкими короткими штрихами, а не растянутыми полосами.
+    fibre = Image.new("L", size, 0)
+    fd = ImageDraw.Draw(fibre)
+    amount = max(180, int(sw * sh / 180))
+    for _ in range(amount):
+        x = int(r.integers(0, sw))
+        y = int(r.integers(0, sh))
+        length = int(r.integers(2, 9))
+        dx = int(r.integers(-2, 3))
+        dy = int(r.integers(-length, length + 1))
+        fd.line((x, y, x+dx, y+dy), fill=int(r.integers(12, 35)), width=1)
+    fibre_arr = np.asarray(fibre, dtype=np.float32) / 255.0
+    rgb -= fibre_arr[..., None] * np.array([5.0, 4.8, 4.2], dtype=np.float32)
 
-    # Едва заметная волокнистая структура и натуральная бумажная зернистость.
-    fibre = _fibres(r, w, h, fibre_strength)
-    speckle = r.normal(0, grain, (h, w)).astype(np.float32)
-    tonal = fibre*0.8 + speckle + broad*0.65
-    rgb += tonal[..., None] * np.array([1.0, 0.98, 0.92], dtype=np.float32)
-
-    # Слабая неоднородность тона, без пятен с резкими границами.
-    warm = r.uniform(-1.5, 1.5)
-    rgb[..., 0] += warm
-    rgb[..., 2] -= warm*0.55
-    return np.clip(rgb, 0, 255).astype(np.uint8)
+    rgba = np.empty((sh, sw, 4), dtype=np.uint8)
+    rgba[..., :3] = np.clip(rgb, 0, 255).astype(np.uint8)
+    rgba[..., 3] = 255
+    im = Image.fromarray(rgba, "RGBA")
+    if (sw, sh) != (w, h):
+        im = im.resize((w, h), Image.Resampling.LANCZOS)
+    return im
 
 
 def draw_crumpled_paper(w, h, rng, color_rgb=(242, 242, 240), progress=0.0):
-    """Возвращает полноразмерный RGBA-лист бумаги одной из пяти реалистичных фактур."""
-    r0, state = _make_rng(rng)
+    """Полноразмерный бумажный фон с быстрым кэшируемым рендером."""
+    r0, state = _rng_from(rng)
     w, h = max(8, int(w)), max(8, int(h))
-    step = int(min(max(float(progress), 0.0), 1.0) * 24)
-    key = (state, w, h, tuple(int(v) for v in color_rgb[:3]), step)
+    color = tuple(int(v) for v in color_rgb[:3])
+    # Для статичного фона progress не меняет фактуру; в анимации меняет её
+    # небольшими дискретными шагами, чтобы сохранить stop-motion характер.
+    step = int(min(max(float(progress), 0.0), 1.0) * 12)
+    key = (state, w, h, color, step)
     cached = _CACHE.get(key)
     if cached is not None:
         return cached.copy()
 
-    variant = int(r0.integers(0, 5))
-    seed = int(r0.integers(0, 2**31-1)) + step*7919
-    r = np.random.default_rng(seed)
-    # Работаем в половинном разрешении, затем аккуратно увеличиваем без фасеток.
-    sw, sh = max(8, w//2), max(8, h//2)
-    height, fibre_strength, grain, broad = _surface(r, sw, sh, variant)
-    rgb = _render(height, color_rgb, r, fibre_strength, grain, broad)
-    alpha = np.full((sh, sw), 255, dtype=np.uint8)
-    rgba = Image.fromarray(np.dstack((rgb, alpha)), "RGBA")
-    result = rgba.resize((w, h), Image.Resampling.LANCZOS)
-    if len(_CACHE) > 40:
+    style = int(r0.integers(0, 5))
+    seed = int(r0.integers(0, 2**31 - 1)) + step * 7919
+    result = _render_paper(np.random.default_rng(seed), w, h, color, style)
+    if len(_CACHE) >= 24:
         _CACHE.clear()
     _CACHE[key] = result
     return result.copy()
