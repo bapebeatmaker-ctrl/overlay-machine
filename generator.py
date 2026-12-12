@@ -77,6 +77,8 @@ def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
     elif cat == 17: result = draw_cam_screen(w, h, rng, colors, progress, is_anim)
     elif cat == 18:
         selected = rng.sample(list(range(18)), rng.randint(3, 4))
+        # Бумага — нижний фон, остальные эффекты должны оставаться поверх неё.
+        selected.sort(key=lambda value: 0 if value == 2 else 1)
         result = _transparent(w, h)
         for idx, c_idx in enumerate(selected):
             layer = render_single(w, h, c_idx, seed + idx * 137, colors, progress, is_anim)
@@ -93,7 +95,11 @@ def render_single(w, h, cat, seed, colors_rgb, progress=0.5, is_anim=False):
 def compose_frame(w, h, cat_indices, seed, colors_rgb, progress=0.5, is_anim=False):
     base = _transparent(w, h)
     if not cat_indices: return base
-    for idx, cat in enumerate(cat_indices):
-        if not isinstance(cat, int) or not 0 <= cat < len(CATEGORIES): continue
+    # Полноэкранная бумага всегда рисуется первой как фон, а не поверх оверлеев.
+    ordered_categories = sorted(
+        (cat for cat in cat_indices if isinstance(cat, int) and 0 <= cat < len(CATEGORIES)),
+        key=lambda value: 0 if value == 2 else 1
+    )
+    for idx, cat in enumerate(ordered_categories):
         base = Image.alpha_composite(base, render_single(w, h, cat, seed + idx * 53, colors_rgb, progress, is_anim))
     return base
