@@ -1,209 +1,134 @@
-"""timer_fx.py — слот «ТАЙМЕРЫ И СЕКУНДОМЕРЫ».
-
-Циферблатные и цифровые (7-segment LCD, ровные без наклона) приборы,
-отсчитывающие РЕАЛЬНОЕ время клипа: секундомер 0 -> duration,
-таймер duration -> 0. Максимум 15 секунд. 1–4 прибора за генерацию,
-со своим фоном (плашка/циферблат) и без (голые стрелки/цифры).
-Цвета из colors. RGBA на прозрачном фоне.
-"""
-from __future__ import annotations
-
-import math
-import numpy as np
+import math, random
 from PIL import Image, ImageDraw
 
-__all__ = ["draw_timers"]
-
-_T_CACHE = {}
-_MAX_SECONDS = 15.0
-
-_SEG_MAP = {
-    "0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc",
-    "5": "afgcd", "6": "afgecd", "7": "abc", "8": "abcdefg", "9": "abcdfg",
+SEGMENTS = {
+    '0': (1,1,1,1,1,1,0), '1': (0,1,1,0,0,0,0), '2': (1,1,0,1,1,0,1),
+    '3': (1,1,1,1,0,0,1), '4': (0,1,1,0,0,1,1), '5': (1,0,1,1,0,1,1),
+    '6': (1,0,1,1,1,1,1), '7': (1,1,1,0,0,0,0), '8': (1,1,1,1,1,1,1),
+    '9': (1,1,1,1,0,1,1)
 }
 
+def _draw_straight_lcd_digit(draw, x, y, w, h, ch, col_on, col_off):
+    segs = SEGMENTS.get(ch, (0,0,0,0,0,0,0))
+    t = max(4, int(min(w, h) * 0.16))
+    g = max(2, t // 3)
+    hm, y1, x1 = y + h // 2, y + h, x + w
+    bars = [
+        [(x+g, y), (x1-g, y), (x1-t-g, y+t), (x+t+g, y+t)],
+        [(x1, y+g), (x1, hm-g), (x1-t, hm-t//2-g), (x1-t, y+t+g)],
+        [(x1, hm+g), (x1, y1-g), (x1-t, y1-t-g), (x1-t, hm+t//2+g)],
+        [(x+g, y1), (x1-g, y1), (x1-t-g, y1-t), (x+t+g, y1-t)],
+        [(x, hm+g), (x, y1-g), (x+t, y1-t-g), (x+t, hm+t//2+g)],
+        [(x, y+g), (x, hm-g), (x+t, hm-t//2-g), (x+t, y+t+g)],
+        [(x+g, hm), (x+t+g, hm-t//2), (x1-t-g, hm-t//2), (x1-g, hm), (x1-t-g, hm+t//2), (x+t+g, hm+t//2)]
+    ]
+    for on, poly in zip(segs, bars):
+        draw.polygon(poly, fill=col_on if on else col_off)
 
-def _trng(rng):
-    if isinstance(rng, np.random.Generator):
-        return rng
-    if hasattr(rng, "getstate"):
-        return np.random.default_rng(abs(hash(str(rng.getstate()))) % (2**64))
-    if hasattr(rng, "getrandbits"):
-        return np.random.default_rng(rng.getrandbits(64))
-    return np.random.default_rng(abs(hash(rng)) % (2**64))
+def _draw_digital_widget(draw, cx, cy, dw, dh, txt, c_main, c_bg, has_bg, blink_colon=True):
+    gap = max(10, dw // 3)
+    colon_w = max(8, dw // 4)
+    n_digits = sum(1 for ch in txt if ch != ':')
+    n_colons = txt.count(':')
+    tot_w = n_digits * dw + n_colons * colon_w + (len(txt) - 1) * gap
+    sx, sy = int(cx - tot_w // 2), int(cy - dh // 2)
 
-
-def _tkey(rng, w, h, colors):
-    if isinstance(rng, np.random.Generator):
-        sig = str(rng.bit_generator.state)
-    elif hasattr(rng, "getstate"):
-        sig = str(rng.getstate())
-    else:
-        sig = str(hash(rng))
-    return (sig, w, h, tuple(tuple(int(v) for v in c[:3]) for c in colors))
-
-
-def _seg_poly(kind, x, y, w, h, t):
-    """Гексагональный сегмент со скошенными концами (классический LCD)."""
-    k = t * .5
-    if kind == "h":
-        return [(x+k, y), (x+w-k, y), (x+w, y+t/2), (x+w-k, y+t), (x+k, y+t), (x, y+t/2)]
-    return [(x+w/2, y), (x+w, y+k), (x+w, y+h-k), (x+w/2, y+h), (x, y+h-k), (x, y+k)]
-
-
-def _digit_polys(ch, cx, cy, dw, dh, t):
-    segs = _SEG_MAP[ch]
-    polys = []
-    gap = t * .35
-    if "a" in segs:
-        polys.append(_seg_poly("h", cx+gap, cy, dw-2*gap, t, t))
-    if "g" in segs:
-        polys.append(_seg_poly("h", cx+gap, cy+dh/2-t/2, dw-2*gap, t, t))
-    if "d" in segs:
-        polys.append(_seg_poly("h", cx+gap, cy+dh-t, dw-2*gap, t, t))
-    if "f" in segs:
-        polys.append(_seg_poly("v", cx, cy+gap, t, dh/2-1.5*gap, t))
-    if "b" in segs:
-        polys.append(_seg_poly("v", cx+dw-t, cy+gap, t, dh/2-1.5*gap, t))
-    if "e" in segs:
-        polys.append(_seg_poly("v", cx, cy+dh/2+gap*.5, t, dh/2-1.5*gap, t))
-    if "c" in segs:
-        polys.append(_seg_poly("v", cx+dw-t, cy+dh/2+gap*.5, t, dh/2-1.5*gap, t))
-    return polys
-
-
-def _draw_digital(d, text, cx, cy, dh, col, alpha=255, bg=None):
-    """7-seg строка MM:SS.cc по центру (cx,cy). Ровные цифры, без наклона."""
-    dw = dh * .55
-    t = dh * .14
-    gap = dw * .28
-    colon_w = dw * .5
-    widths = [(colon_w if ch in ":." else dw) for ch in text]
-    total = sum(widths) + gap * (len(text) - 1)
-    x = cx - total / 2
-    y = cy - dh / 2
-    if bg is not None:
-        p = dh * .25
-        d.rounded_rectangle([x-p, y-p, x+total+p, y+dh+p],
-                            radius=dh*.18, fill=(*bg, alpha))
-    for ch, wdt in zip(text, widths):
-        if ch == ":":
-            r = t * .45
-            d.ellipse([x+wdt/2-r, y+dh*.3-r, x+wdt/2+r, y+dh*.3+r], fill=(*col, alpha))
-            d.ellipse([x+wdt/2-r, y+dh*.7-r, x+wdt/2+r, y+dh*.7+r], fill=(*col, alpha))
-        elif ch == ".":
-            r = t * .5
-            d.ellipse([x+wdt/2-r, y+dh-r, x+wdt/2+r, y+dh+r], fill=(*col, alpha))
+    if has_bg:
+        px, py = max(20, dw // 2), max(16, dh // 5)
+        draw.rounded_rectangle([sx - px, sy - py, sx + tot_w + px, sy + dh + py],
+                               radius=max(14, py), fill=(*c_bg, 245), outline=(*c_main, 245), width=max(3, dw // 11))
+    c_on, c_off = (*c_main, 255), (*c_main, 28)
+    cur_x = sx
+    for ch in txt:
+        if ch == ':':
+            dc = c_on if blink_colon else c_off
+            for dy in (dh // 3, dh * 2 // 3):
+                draw.rectangle([cur_x, sy + dy - colon_w // 2, cur_x + colon_w, sy + dy + colon_w // 2], fill=dc)
+            cur_x += colon_w + gap
         else:
-            for p in _digit_polys(ch, x, y, wdt, dh, t):
-                d.polygon(p, fill=(*col, alpha))
-    return total
+            _draw_straight_lcd_digit(draw, cur_x, sy, dw, dh, ch, c_on, c_off)
+            cur_x += dw + gap
 
+def _draw_analog_widget(draw, cx, cy, rad, val_sec, c_main, c_bg, has_bg):
+    lw = max(3, rad // 38)
+    if has_bg:
+        draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=(*c_bg, 248), outline=(*c_main, 255), width=max(5, rad // 24))
+    for i in range(60):
+        maj = (i % 5 == 0)
+        a = (i / 60.0) * math.tau - math.pi / 2
+        r_in = rad * (0.78 if maj else 0.87)
+        r_out = rad * (0.91 if has_bg else 0.97)
+        draw.line([(int(cx + math.cos(a) * r_in), int(cy + math.sin(a) * r_in)),
+                   (int(cx + math.cos(a) * r_out), int(cy + math.sin(a) * r_out))],
+                  fill=(*c_main, 250), width=lw if maj else max(1, lw // 2))
+    ang = (val_sec / 60.0) * math.tau - math.pi / 2
+    draw.line([(int(cx - math.cos(ang) * rad * 0.14), int(cy - math.sin(ang) * rad * 0.14)),
+               (int(cx + math.cos(ang) * rad * 0.82), int(cy + math.sin(ang) * rad * 0.82))],
+              fill=(*c_main, 255), width=max(5, rad // 22))
+    draw.ellipse([cx - max(6, rad // 16), cy - max(6, rad // 16), cx + max(6, rad // 16), cy + max(6, rad // 16)], fill=(*c_main, 255))
 
-def _draw_dial(size, col_face, col_marks, col_hand, angle, with_face, ticks60):
-    """Циферблат: деления + одна стрелка. Со своим круглым фоном или без."""
-    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    c = size / 2
-    R = size * .46
-    if with_face:
-        d.ellipse([c-R, c-R, c+R, c+R], fill=(*col_face, 255),
-                  outline=(*col_marks, 255), width=max(int(size*.012), 2))
-    n = 60 if ticks60 else 12
-    for i in range(n):
-        a = i / n * 2 * math.pi - math.pi / 2
-        major = (i % 5 == 0) if ticks60 else True
-        r0 = R * (.82 if major else .88)
-        r1 = R * .94
-        wd = max(int(size * (.012 if major else .006)), 1)
-        d.line([(c+math.cos(a)*r0, c+math.sin(a)*r0),
-                (c+math.cos(a)*r1, c+math.sin(a)*r1)],
-               fill=(*col_marks, 255), width=wd)
-    a = angle - math.pi / 2
-    hx, hy = c + math.cos(a)*R*.78, c + math.sin(a)*R*.78
-    d.line([(c, c), (hx, hy)], fill=(*col_hand, 255), width=max(int(size*.02), 2))
-    hub = size * .03
-    d.ellipse([c-hub, c-hub, c+hub, c+hub], fill=(*col_hand, 255))
-    return im
-
-
-def _fmt(t):
-    t = min(max(t, 0.0), _MAX_SECONDS)
-    m = int(t // 60)
-    s = int(t % 60)
-    cs = int(round((t % 1) * 100))
-    if cs == 100:
-        cs = 0; s += 1
-    return f"{m:02d}:{s:02d}.{cs:02d}"
-
-
-def draw_timers(w, h, rng, colors=None, progress=0.5, is_anim=False):
-    """1–4 прибора (таймер/секундомер, циферблат/цифры, фон/без).
-
-    Реальное время: elapsed = progress * duration прибора (duration 5–15 c).
-    Секундомер считает вверх 0 -> duration, таймер вниз duration -> 0.
-    Стрелка циферблата: полный оборот = duration (секундомер) или остаток (таймер).
-    """
-    if colors is None:
-        colors = [(235, 45, 55), (245, 245, 248), (25, 28, 35)]
-    if isinstance(colors, (tuple, list)) and len(colors) > 0 and isinstance(colors[0], (int, float)):
-        colors = [colors]
-    r = _trng(rng)
-    w, h = int(w), int(h)
-    p = min(max(float(progress), 0.0), 1.0)
+def draw_timer_overlay(w, h, rng, colors, progress=0.5, is_anim=False, dur_sec=15.0):
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    if not colors:
-        return img
+    draw = ImageDraw.Draw(img, "RGBA")
+    cols = list(colors) if colors else [(239, 68, 68), (245, 245, 245), (22, 24, 28)]
+    max_t = min(15.0, max(1.0, float(dur_sec)))
+    dt = (min(max(float(progress), 0.0), 1.0) * max_t) if is_anim else 0.0
 
-    key = _tkey(rng, w, h, colors)
-    plan = _T_CACHE.get(key)
-    if plan is None:
-        n = int(r.integers(1, 5))                   # 1..4 прибора
-        items = []
-        # раскладка по сетке без наложений
-        cells = [(0.5, 0.5)] if n == 1 else (
-            [(0.5, 0.28), (0.5, 0.72)] if n == 2 else (
-            [(0.3, 0.3), (0.7, 0.3), (0.5, 0.72)] if n == 3 else
-            [(0.3, 0.28), (0.7, 0.28), (0.3, 0.72), (0.7, 0.72)]))
-        for i in range(n):
-            kind = int(r.integers(0, 2))            # 0 циферблат, 1 цифровой
-            mode = int(r.integers(0, 2))            # 0 секундомер, 1 таймер
-            with_bg = bool(r.random() < 0.55)
-            duration = float(r.uniform(5, _MAX_SECONDS))
-            ci = int(r.integers(0, len(colors)))
-            col = tuple(int(v) for v in colors[ci][:3])
-            # цвет фона: контрастный из палитры или тёмная плашка
-            lum = col[0]*.299 + col[1]*.587 + col[2]*.114
-            face = (250, 250, 252) if lum < 140 else (25, 28, 35)
-            if len(colors) > 1 and r.random() < .5:
-                face = tuple(int(v) for v in colors[int(r.integers(0, len(colors)))][:3])
-            scale = float(r.uniform(0.8, 1.2))
-            ticks60 = bool(r.random() < 0.6)
-            jx, jy = float(r.uniform(-.04, .04)), float(r.uniform(-.04, .04))
-            items.append(dict(kind=kind, mode=mode, bg=with_bg, dur=duration,
-                              col=col, face=face, scale=scale, ticks=ticks60,
-                              cell=cells[i], jx=jx, jy=jy))
-        plan = dict(items=items)
-        if len(_T_CACHE) > 12:
-            _T_CACHE.clear()
-        _T_CACHE[key] = plan
+    # 7 разнообразных композиций (от 1 крупного до 4 смешанных таймеров и секундомеров)
+    layout = rng.randint(0, 6)
+    items = []
 
-    for it in plan["items"]:
-        elapsed = p * it["dur"]                     # РЕАЛЬНОЕ время клипа
-        shown = elapsed if it["mode"] == 0 else max(it["dur"] - elapsed, 0.0)
-        frac = elapsed / it["dur"]
-        angle = (frac if it["mode"] == 0 else 1.0 - frac) * 2 * math.pi
-        cx = (it["cell"][0] + it["jx"]) * w
-        cy = (it["cell"][1] + it["jy"]) * h
-        base = min(w, h) / (1.6 if len(plan["items"]) > 1 else 1.0)
-        if it["kind"] == 0:                         # циферблат
-            size = max(int(base * 0.55 * it["scale"]), 40)
-            dial = _draw_dial(size, it["face"], it["col"], it["col"],
-                              angle, it["bg"], it["ticks"])
-            img.alpha_composite(dial, (int(cx - size/2), int(cy - size/2)))
-        else:                                       # цифровой 7-seg
-            dh = max(base * 0.16 * it["scale"], 14)
-            d = ImageDraw.Draw(img)
-            _draw_digital(d, _fmt(shown), cx, cy, dh, it["col"], 255,
-                          bg=it["face"] if it["bg"] else None)
+    if layout == 0:    # 1 крупный циферблатный (с фоном или прозрачный)
+        items.append(("analog", w // 2, h // 2, int(min(w, h) * rng.uniform(0.28, 0.38)), rng.choice([True, False]), rng.choice([True, False])))
+    elif layout == 1:  # 1 крупный цифровой ЖК (с плашкой или голые цифры)
+        items.append(("digital", w // 2, h // 2, max(42, int(min(w, h) * rng.uniform(0.09, 0.12))), rng.choice([True, False]), rng.choice([True, False])))
+    elif layout == 2:  # 1 компактный в углу / сбоку (как виджет на экране)
+        cx, cy = rng.choice([int(w * 0.28), int(w * 0.72)]), rng.choice([int(h * 0.18), int(h * 0.82)])
+        kind = rng.choice(["analog", "digital"])
+        sz = int(min(w, h) * 0.17) if kind == "analog" else max(28, int(min(w, h) * 0.065))
+        items.append((kind, cx, cy, sz, rng.choice([True, False]), rng.choice([True, False])))
+    elif layout == 3:  # Цифровой вверху/внизу + циферблатный сбоку (как на эталонном скрине)
+        items.append(("digital", int(w * rng.uniform(0.28, 0.42)), int(h * 0.13), max(28, int(min(w, h) * 0.062)), rng.choice([True, False]), rng.choice([True, False])))
+        items.append(("analog", int(w * rng.uniform(0.65, 0.76)), int(h * 0.50), int(min(w, h) * 0.18), True, True))
+        items.append(("digital", int(w * rng.uniform(0.32, 0.48)), int(h * 0.87), max(28, int(min(w, h) * 0.062)), rng.choice([True, False]), rng.choice([True, False])))
+    elif layout == 4:  # Два разных по диагонали (таймер + секундомер)
+        items.append(("digital", int(w * 0.34), int(h * 0.24), max(32, int(min(w, h) * 0.075)), True, rng.choice([True, False])))
+        items.append(("analog", int(w * 0.66), int(h * 0.74), int(min(w, h) * 0.20), False, rng.choice([True, False])))
+    elif layout == 5:  # 3-4 таймера и секундомера одновременно в разных зонах
+        zones = [
+            (int(w * 0.27), int(h * 0.20)), (int(w * 0.73), int(h * 0.26)),
+            (int(w * 0.27), int(h * 0.74)), (int(w * 0.73), int(h * 0.80)),
+        ]
+        rng.shuffle(zones)
+        for idx, (zx, zy) in enumerate(zones[:rng.randint(3, 4)]):
+            kind = rng.choice(["analog", "digital"])
+            sz = int(min(w, h) * rng.uniform(0.13, 0.17)) if kind == "analog" else max(24, int(min(w, h) * rng.uniform(0.05, 0.065)))
+            items.append((kind, zx, zy, sz, idx % 2 == 0, rng.choice([True, False])))
+    else:              # Два вертикальных по центру (цифры + циферблат)
+        items.append(("digital", w // 2, int(h * 0.26), max(36, int(min(w, h) * 0.085)), False, rng.choice([True, False])))
+        items.append(("analog", w // 2, int(h * 0.68), int(min(w, h) * 0.22), True, rng.choice([True, False])))
+
+    for kind, cx, cy, sz, is_cd, has_bg in items:
+        c_main = rng.choice(cols)
+        c_bg_cand = [c for c in cols if c != c_main]
+        c_bg = rng.choice(c_bg_cand) if c_bg_cand else ((18, 20, 24) if sum(c_main) > 360 else (244, 244, 240))
+
+        # Каждый виджет стартует со СВОЕГО случайного времени (таймер сверху вниз, секундомер снизу вверх, предел 15с)
+        if is_cd:
+            start_val = rng.uniform(4.0, 15.0)
+            val = max(0.0, start_val - dt)
+        else:
+            start_val = rng.choice([0.0, 0.0, rng.uniform(0.5, 9.0)])
+            val = min(15.0, start_val + dt)
+
+        sec_i = int(val)
+        centi_i = int((val - sec_i) * 100)
+        txt = f"{sec_i:02d}:{centi_i:02d}"
+
+        if kind == "analog":
+            _draw_analog_widget(draw, cx, cy, sz, val, c_main, c_bg, has_bg)
+        else:
+            _draw_digital_widget(draw, cx, cy, sz, int(sz * 1.75), txt, c_main, c_bg, has_bg, blink_colon=(not is_anim or int(val * 2) % 2 == 0))
+
     return img
+
