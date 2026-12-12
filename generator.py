@@ -2,7 +2,7 @@ from textures import draw_corrugated_cardboard, draw_film_frames, draw_dust_and_
 from paper_fx import draw_crumpled_paper
 import random
 from PIL import Image
-from textures import draw_corrugated_cardboard, draw_crumpled_paper, draw_film_frames, draw_dust_and_scratches
+from textures import draw_corrugated_cardboard, draw_film_frames, draw_dust_and_scratches
 from paint_fx import draw_paint_and_spray
 from abc_fx import draw_abc_overlay
 from antika_fx import draw_antika_overlay
