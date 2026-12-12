@@ -1,3 +1,5 @@
+from textures import draw_corrugated_cardboard, draw_film_frames, draw_dust_and_scratches
+from paper_fx import draw_crumpled_paper
 import random
 from PIL import Image
 from textures import draw_corrugated_cardboard, draw_crumpled_paper, draw_film_frames, draw_dust_and_scratches
